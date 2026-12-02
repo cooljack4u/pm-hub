@@ -24,7 +24,7 @@ npm run typecheck
 npm test             # vitest unit tests
 npm run test:db      # migrations + RLS tests (needs DATABASE_URL to a disposable Postgres)
 npm run build
-npm run verify       # all of the above except dev
+npm run verify       # lint, typecheck, unit, hook tests, build (NOT test:db: run it separately; CI runs it as its own job)
 ```
 
 ## Non-negotiables
