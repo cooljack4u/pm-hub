@@ -1,0 +1,22 @@
+name: Bug
+description: Something is broken
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "Include the workspace role you were using." }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Expected behavior }
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes: { label: Steps to reproduce, value: "1. \n2. \n3. " }
+    validations: { required: true }
+  - type: dropdown
+    id: tenancy
+    attributes:
+      label: Could data from another workspace be exposed or modified?
+      options: ["No", "Possibly", "Yes — treat as security incident"]
+    validations: { required: true }

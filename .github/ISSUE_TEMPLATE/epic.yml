@@ -1,0 +1,14 @@
+name: Epic
+description: A product outcome made of several stories
+labels: ["type:epic"]
+body:
+  - type: textarea
+    id: outcome
+    attributes: { label: Outcome, description: "The user/business outcome and how we'll measure it." }
+    validations: { required: true }
+  - type: input
+    id: prd
+    attributes: { label: PRD, description: "docs/product/prd/<slug>.md" }
+  - type: textarea
+    id: stories
+    attributes: { label: Stories, value: "- [ ] #" }

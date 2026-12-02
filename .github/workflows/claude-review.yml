@@ -1,0 +1,36 @@
+name: Claude PR review
+
+# Independent AI review of every PR, separate from the agents that wrote it.
+# Requires the ANTHROPIC_API_KEY repository secret (or run /install-github-app in Claude Code).
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: read
+  id-token: write
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.
+            Follow CLAUDE.md and the checklists in .claude/agents/security-reviewer.md and
+            .claude/agents/code-reviewer.md. Priorities, in order:
+            1. Cross-tenant data exposure (RLS, workspace_id derivation, service-role use).
+            2. Every acceptance criterion in the linked issue/spec has code + a test.
+            3. Correctness bugs, then maintainability.
+            Post inline comments for specific findings and one summary comment with a
+            verdict (APPROVE / CHANGES REQUESTED). Be concise; no praise-only comments.
+          claude_args: "--max-turns 30"

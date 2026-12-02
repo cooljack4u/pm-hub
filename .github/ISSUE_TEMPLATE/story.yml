@@ -1,0 +1,32 @@
+name: Story
+description: A shippable slice of user value (≤ 2 days of agent work)
+labels: ["type:story"]
+body:
+  - type: input
+    id: epic
+    attributes: { label: Epic, description: "Part of #<epic number>" }
+  - type: textarea
+    id: story
+    attributes: { label: User story, value: "As a <persona>, I want <capability>, so that <outcome>." }
+    validations: { required: true }
+  - type: textarea
+    id: ac
+    attributes:
+      label: Acceptance criteria
+      value: |
+        - [ ] AC1: Given … When … Then …
+    validations: { required: true }
+  - type: textarea
+    id: tenancy
+    attributes: { label: Tenancy & permissions, description: "What owner/admin/member/viewer can do; what other tenants must never see." }
+    validations: { required: true }
+  - type: textarea
+    id: agent
+    attributes: { label: Agent/API surface, description: "How an AI agent does this via API/MCP, or 'none' with a reason." }
+    validations: { required: true }
+  - type: textarea
+    id: oos
+    attributes: { label: Out of scope }
+  - type: textarea
+    id: tests
+    attributes: { label: Test notes, description: "Edge cases and failure paths." }
