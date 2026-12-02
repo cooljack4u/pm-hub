@@ -516,7 +516,7 @@ migrations.
 | Gate | Verdict | Date | Notes |
 |---|---|---|---|
 | Spec approval (human), D1, D2, Q1, T3 | APPROVED | 2026-12-02 | D1: Option A (project delete owner/admin only). D2: Option A (keep hardened members_insert for owner/admin until invitations). Q1: strict last-owner rule. T3: CLAUDE.md fix approved, applied by orchestrator. ADR for guard-trigger conventions approved. |
-| T1 test-first failure (AC21) | | | |
+| T1 test-first failure (AC21) | FAILED as required, then PASSED | 2026-12-02 | **Pre-fix** (`DATABASE_URL=... npm run test:db`, no migration A): `# core_schema.test.sql` 34 ok (unchanged, AC20); `# tenant_hardening.test.sql` 2 ok (stub) then `ERROR: FAIL: regression R5: cannot re-point a membership into another workspace (statement succeeded, expected SQLSTATE 23514)`; `Database tests FAILED.` (exit 1). Runner stops at first failure, so a copy with ON_ERROR_STOP off was also run: 36 of 61 assertions FAIL (R5 re-point, outsider no-WHERE, user_id, #3 comment plant x2, comments x3, issue_labels x3, workflow_states/cycles x6, programs/projects/labels x6, issues.workspace_id, dual-writer dependency, workspaces x2, profiles.id, admin vs owner x3, last-owner x4, deferred constraint missing 42704); 25 pass pre-fix as regression guards (R5 aftermath, single-tenant issue/dependency checks, issue_activity x3, admin-promote 42501 x2, owner demote, transfer, cascades, stub). **Post-fix** (migration `20261202000100_harden_tenant_updates.sql`): `# core_schema.test.sql` 34 ok; `# tenant_hardening.test.sql` 61 ok; `All database tests passed.` |
 | T2 test-first failure (AC33) | | | |
 | QA | | | |
 | Security | | | |
