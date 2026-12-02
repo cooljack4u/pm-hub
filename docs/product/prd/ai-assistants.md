@@ -1,10 +1,10 @@
 # PRD: Lifecycle AI assistants ("Write with agent" / "Review with agent")
 
-- Status: Draft for review (architect feasibility pass pending)
+- Status: Revised after architect feasibility review (FEASIBLE WITH CHANGES), 2026-12-02
 - Owner: product-manager
 - Date: 2026-12-02
 - Vision: organizing principle "agent-first" (tenet 3: agents in every workflow by default), pillar 4 (Lifecycle assistants)
-- Related: `execution-mvp.md` (service layer MVP-03, agent principals MVP-29, approvals MVP-31, templates MVP-38), `integrations.md` (delegated sessions INT-01, attribution INT-02, MCP INT-06, injection defenses INT-10)
+- Related: `execution-mvp.md` (service layer MVP-03, agent principals MVP-29, approvals MVP-31, templates MVP-38), `integrations.md` (claim-aware RLS INT-01a, verifier and minting INT-01b, attribution INT-02, MCP INT-06a, injection defenses INT-10)
 
 ## 1. Problem
 The human's requirement, verbatim: "For each phase of the life cycle of product development,
@@ -98,12 +98,12 @@ or fine-tune any model.
 | Discovery | Insight → idea | Feedback cluster → idea/feature | Phase 4 (feedback exists) |
 | Discovery | PRD writer / reviewer | PRD | Phase 4 |
 | Planning | Epic writer / reviewer | Epic | Phase 2 (artifact exists in MVP; deferred for capacity) |
-| Planning | Story breakdown | Epic → proposed child stories | MVP p2 (AI-12) |
+| Planning | Story breakdown | Epic → proposed child stories | Phase 2 (AI-12, body kept) |
 | Definition | **Story writer / reviewer** | User story | **MVP (AI-06, AI-07)** |
 | Definition | AC and test-case generator | Acceptance criteria, test cases | Phase 2 |
 | Definition | **Bug report writer / reviewer** | Bug (repro, expected/actual, severity) | **MVP (AI-08)** |
 | Design | Technical spec / design notes | Spec | Phase 2 |
-| Intake | Triage | Type, priority, labels, duplicates for new bugs | MVP p2 (AI-11, suggest-only) |
+| Intake | Triage | Type, priority, labels, duplicates for new bugs | Phase 2 (AI-11, body kept) |
 | Execution | Cycle planning | Cycle scope proposal against capacity | Phase 2 |
 | Execution | Suggested next actions | Per-issue/per-user next steps | Phase 2 |
 | Delivery | Release notes | Release notes from completed issues | Phase 2 |
@@ -118,7 +118,7 @@ or fine-tune any model.
 - Story assistant: Write with agent and Review with agent.
 - Bug report assistant: Write and Review.
 - MCP/API tools for each.
-- p2 within MVP (cut candidates): bug triage default flow (suggest-only), epic story breakdown.
+- Deferred to Phase 2 by the architect review: bug triage default flow (AI-11) and epic story breakdown (AI-12). Their bodies are kept below.
 
 ## 10. Out of scope
 - Model fine-tuning or training on customer data.
@@ -130,12 +130,13 @@ or fine-tune any model.
 - Custom user-defined assistants (Phase 5).
 
 ## 11. Dependencies
-- MVP-03 (registry), MVP-14/15 (issue editing), MVP-38 (structured templates), MVP-29 (agent principals),
-  MVP-31/33 (approvals, autonomy) for agent-invoked flows, MVP-24 + INT-02 (attribution),
-  INT-01 (delegated sessions), INT-06 (MCP), INT-10 (injection evals), MVP-26 (search for similar items).
-- ADR: Claude API usage pattern (model routing, streaming, timeouts, prompt caching, data retention
-  with the provider) and secret custody for the API key (server-only).
-- `evals/` harness conventions (ADR-0004 requires evals per AI feature).
+- MVP-03 (registry), MVP-14/15 (issue editing), MVP-38 (structured templates), MVP-26 (search for similar items).
+- INT-01a/INT-01b (claim-aware RLS, server-minted principal sessions), INT-02 (attribution display), INT-06a (MCP).
+- For agent-invoked and event-driven flows (Phase 2 items): MVP-29b, MVP-31a..c, MVP-33, MVP-36b.
+- **ADR 0012** (Claude API usage, assistant runtime, eval harness) before AI-01 and AI-09. It covers model routing,
+  streaming, timeouts, prompt caching, provider data retention, and API key custody (server-only).
+- **AI-09 (eval harness) lands before INT-10**, and INT-10's prompt-injection suite runs on it.
+- New dependency to approve: Anthropic SDK.
 
 ## 12. Risks
 | Risk | Mitigation |
@@ -149,37 +150,38 @@ or fine-tune any model.
 | Instruction drift across versions. | Immutable versions, eval gate, version recorded per invocation. |
 
 ## 13. Open questions
-1. Should exemplary marking be any writer, or admins only (proposed: any writer can nominate, admins can curate)?
-2. Retention of prompts/outputs for metrics and debugging: none, 30 days, or workspace-configurable?
-3. Should pm-hub ship a vendor-written default example set (not from customers) for workspaces with no exemplars?
-4. Do assistants count against plan quotas per call or per token? (Plan tiers are Phase 5; metering now.)
-5. Should "Review with agent" run automatically on save (suggest-only) as part of "default path"?
-6. Which Claude model(s) per assistant, and is streaming required for the first slice?
-7. Should viewers be allowed to run Review (read-only critique) on items they cannot edit? Proposed: yes, no apply.
+Cross-cutting questions are consolidated, with recommendations, in `execution-mvp.md` section 11. Question 11 there covers
+whether workspace content goes to the Claude API by default or only after admin opt-in, zero data retention, and prompt retention.
+Assistant-specific items, with recommendations:
+1. Who can mark items exemplary? *Recommend: any writer nominates; admins curate.*
+2. Ship a vendor-written default example set (not from customers) for workspaces with no exemplars? *Recommend: yes, small and synthetic.*
+3. Run "Review with agent" automatically on save (suggest-only)? *Recommend: not in the MVP; revisit with the acceptance data.*
+4. Which Claude model(s) per assistant, and is streaming required? *Recommend: decide in ADR 0012; streaming preview for "Write".*
+5. May viewers run Review (critique only, no apply)? *Recommend: yes.*
 
 ## 14. Proposed epic
-**Lifecycle assistants v1** (AI-01..AI-12, area:agents). One epic; later phases become new epics per
-lifecycle area (Discovery assistants, Planning/Reporting assistants).
+**Lifecycle assistants v1** (AI-01..AI-10, area:agents). AI-11 and AI-12 move to a Phase 2 epic. Later phases become
+new epics per lifecycle area (Discovery assistants, Planning/Reporting assistants).
 
 ---
 
 ## Appendix A: First-slice stories
+Build order after M1: **AI-09 ∥ AI-01 → AI-02, AI-03 → AI-06 → AI-07**, then the p1 items.
+
 | ID | Title | Size | Pri | Area | Depends on |
 |---|---|---|---|---|---|
-| AI-01 | Assistant runtime and versioned assistant registry | M | p0 | area:agents | MVP-03, INT-01 |
+| AI-01 | Assistant runtime and versioned assistant registry | M | p0 | area:agents | MVP-03, INT-01b |
+| AI-09 | Eval harness and suites gating assistant changes | M | p0 | area:agents | none (ADR 0012) |
 | AI-02 | Context assembly under RLS with untrusted-content handling | M | p0 | area:agents | AI-01, MVP-26 |
 | AI-03 | Usage metering, limits, and per-assistant admin switches | M | p0 | area:agents | AI-01 |
+| AI-06 | Story assistant: Write with agent | M | p0 | area:agents | AI-02, AI-03, AI-09, MVP-15, MVP-38, INT-02 |
+| AI-07 | Story assistant: Review with agent | M | p0 | area:agents | AI-06 |
 | AI-04 | Workspace writing guidelines, templates, and definition of ready | M | p1 | area:agents | AI-01, MVP-38 |
 | AI-05 | Exemplary items and same-workspace few-shot retrieval | M | p1 | area:agents | AI-02 |
-| AI-06 | Story assistant: Write with agent | M | p0 | area:agents | AI-02, AI-03, MVP-15, MVP-38, INT-02 |
-| AI-07 | Story assistant: Review with agent | M | p0 | area:agents | AI-06 |
 | AI-08 | Bug report assistant: write and review | M | p1 | area:agents | AI-07 |
-| AI-09 | Eval harness and suites gating assistant changes | M | p0 | area:agents | AI-01 |
 | AI-10 | Feedback loop: ratings and draft-to-saved edit distance | M | p1 | area:agents | AI-06 |
-| AI-11 | Bug triage default flow (suggest-only) | M | p2 | area:agents | AI-08, MVP-33, MVP-36 |
-| AI-12 | Epic story breakdown with approval | M | p2 | area:agents | AI-07, MVP-31 |
 
-Note on ordering: AI-09 should land with AI-01 so that AI-06 ships behind a passing suite.
+**Deferred to Phase 2** (bodies kept): AI-11 Bug triage default flow (depends on AI-08, MVP-33, MVP-36b); AI-12 Epic story breakdown with approval (depends on AI-07, MVP-31c).
 
 ## Appendix B: Later-phase assistants (one line each; no stories yet)
 - **Epic writer/reviewer** (Phase 2): drafts epics with goals, scope, and success metrics; reviews for outcome orientation.
@@ -197,13 +199,13 @@ Note on ordering: AI-09 should land with AI-01 so that AI-06 ships behind a pass
 ## Appendix C: Story bodies
 
 ### AI-01: Assistant runtime and versioned assistant registry
-Size M · p0 · area:agents · Depends on: MVP-03, INT-01
+Size M · p0 · area:agents · Depends on: MVP-03, INT-01b · ADR 0012
 
 ## User story
 As an AI agent or user invoking an assistant, I want a single runtime that calls Claude server-side with a versioned instruction set and validated output schema, so that every assistant behaves predictably and traceably.
 ## Acceptance criteria
 - [ ] AC1: Given an assistant definition (id, version, artifact type, mode write/review, instructions, output schema, model settings), When registered, Then it is immutable; a change requires a new version.
-- [ ] AC2: Given an invocation, When it runs, Then it executes server-side via the Claude API as the requesting principal's context (never the service role), and records assistant id, version, principal, on-behalf-of, workspace, token usage, latency, and outcome.
+- [ ] AC2: Given an invocation, When it runs, Then it executes server-side via the Claude API as the requesting principal via a server-minted JWT (INT-01b), never the service role, and records assistant id, version, principal, on-behalf-of, workspace, token usage, latency, and outcome.
 - [ ] AC3: Given model output that fails schema validation, When received, Then the runtime retries once with the validation error and otherwise returns `assistant_output_invalid` (no partial draft shown).
 - [ ] AC4: Given a Claude API timeout or error, When it occurs, Then the caller receives a typed, retryable error and the UI can show a fallback.
 - [ ] AC5: Given the invocation is registered as a service op (`assistants.run`), When listed via MCP, Then it is available as a read-only tool (no saves).
@@ -249,6 +251,7 @@ As a workspace admin, I want to turn each assistant on or off and see and cap us
 - [ ] AC4: Given the workspace monthly limit (default set by config, assumption) is reached, When invoked, Then it returns `usage_limit_reached` and no Claude call is made.
 - [ ] AC5: Given a member or viewer, When they open the page, Then it is read-only.
 - [ ] AC6: Given metering data, When queried by another workspace, Then nothing is visible.
+- [ ] AC7: Given a new workspace, When created, Then all assistants are off until an owner/admin opts in, which acknowledges that workspace content is sent to the Claude API. This default follows the recommendation in `execution-mvp.md` open question 11 and flips if the human decides otherwise.
 ## Tenancy & permissions
 Owners/admins configure; usage visible to admins (members see only whether an assistant is available).
 ## Agent/API surface
@@ -298,7 +301,7 @@ Vendor default examples (open question 3).
 Exemplar later deleted or moved to canceled; exemplar containing injection text.
 
 ### AI-06: Story assistant: Write with agent
-Size M · p0 · area:agents · Depends on: AI-02, AI-03, MVP-15, MVP-38, INT-02
+Size M · p0 · area:agents · Depends on: AI-02, AI-03, AI-09, MVP-15, MVP-38, INT-02
 
 ## User story
 As a product manager, I want a "Write with agent" button on the story form that drafts a complete story from my rough prompt, so that I start from a strong draft in our format.
@@ -358,7 +361,7 @@ Attachments/log parsing; automatic triage (AI-11).
 Pasted stack traces with secrets (warn, do not echo secrets back; eval); duplicates in canceled state.
 
 ### AI-09: Eval harness and suites gating assistant changes
-Size M · p0 · area:agents · Depends on: AI-01
+Size M · p0 · area:agents · Depends on: none (ADR 0012; runs in parallel with AI-01; must land before INT-10)
 
 ## User story
 As a workspace admin (and as the pm-hub team), I want every assistant version proven against an eval suite before release, so that quality and safety do not regress.
@@ -396,33 +399,33 @@ Cross-workspace product analytics dashboards (internal tooling, separate decisio
 Draft never saved (no distance); saved much later after other edits (attribute only the first save).
 
 ### AI-11: Bug triage default flow (suggest-only)
-Size M · p2 · area:agents · Depends on: AI-08, MVP-33, MVP-36
+Size M · **Deferred to Phase 2** · area:agents · Depends on: AI-08, MVP-33, MVP-36b
 
 ## User story
 As an eng manager, I want new bugs automatically triaged by the built-in triage agent with suggested priority, labels, and possible duplicates, so that intake is fast and consistent.
 ## Acceptance criteria
 - [ ] AC1: Given the triage agent is enabled (default: suggest-only), When a bug is created, Then within a target of 60 s a suggestion appears on the bug (priority, labels, duplicates) attributed to the triage agent.
-- [ ] AC2: Given suggest-only autonomy, When suggestions are shown, Then nothing changes until a human applies them.
-- [ ] AC3: Given an admin sets autonomy to "act with approval", When triage runs, Then changes are proposed in the approvals inbox; to "autonomous within limits", Then non-bulk field changes apply directly and are revertible (MVP-34).
+- [ ] AC2: Given suggest-only autonomy, When suggestions are made, Then they are stored as approvals-table rows with status `suggested` (MVP-33), and nothing changes until a human applies them.
+- [ ] AC3: Given an admin sets autonomy to "act with approval", When triage runs, Then changes are proposed in the approvals inbox; When set to "autonomous within limits", Then non-bulk field changes apply directly and are revertible (MVP-34).
 - [ ] AC4: Given the workspace's limit is reached or the agent is disabled, When a bug is created, Then no triage runs.
 ## Tenancy & permissions
 The triage agent is an agent member with its own role (member); it never exceeds that role.
 ## Agent/API surface
-Triggered via MVP-36; suggestions readable via `get_issue`.
+Triggered via MVP-36a/MVP-36b; suggestions readable via `get_issue` and `list_my_approvals`.
 ## Out of scope
 Triage for non-bug types.
 ## Test notes
 Bug created by an agent (avoid loops); burst of 100 bugs (limits).
 
 ### AI-12: Epic story breakdown with approval
-Size M · p2 · area:agents · Depends on: AI-07, MVP-31
+Size M · **Deferred to Phase 2** · area:agents · Depends on: AI-07, MVP-31c
 
 ## User story
 As a product manager, I want the agent to propose child stories for an epic, so that breakdown is fast, and I approve what gets created.
 ## Acceptance criteria
 - [ ] AC1: Given an epic, When I click "Break down with agent", Then I see a list of proposed stories (title, summary, size), each passing the story review checks.
 - [ ] AC2: Given I select some and confirm, When created, Then only those are created as children of the epic, attributed "drafted with agent".
-- [ ] AC3: Given an agent requests breakdown via MCP `breakdown_epic`, When more than one story would be created, Then the creation is a bulk action that goes to the approvals inbox.
+- [ ] AC3: Given an agent requests breakdown via MCP `breakdown_epic`, When more than one story would be created, Then the creation is a bulk action that goes to the approvals inbox (MVP-31b).
 - [ ] AC4: Given more than 15 proposed stories, When generated, Then the result is capped and suggests splitting the epic.
 ## Tenancy & permissions
 Writers only; stories created in the epic's project.

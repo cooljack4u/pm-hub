@@ -1,11 +1,11 @@
 # PRD: Phase 1 Agent-first Execution MVP
 
-- Status: Draft for review (architect feasibility pass pending). Revised 2026-12-02 for the agent-first positioning.
+- Status: Revised after architect feasibility review (verdict: FEASIBLE WITH CHANGES), 2026-12-02. Awaiting human approval of the backlog.
 - Owner: product-manager
 - Date: 2026-12-02
 - Vision: organizing principle **agent-first**; domain pillar 2 (Execution); pillar 5 (multi-tenancy) as a constraint
-- Builds on: `supabase/migrations/20261202000000_core_schema.sql` (tested; do not redesign)
-- Companion PRDs in the same release: `integrations.md` Part A (Claude connector, tokens, attribution), `ai-assistants.md` (assistant platform core and story/bug assistants). Part B of `integrations.md` (chat + Slack) is Release 2.
+- Builds on: `supabase/migrations/20261202000000_core_schema.sql` (tested; do not redesign) and GitHub issue **#3** (RLS and integrity hardening, in progress via `/ship`)
+- Companion PRDs in the same release: `integrations.md` Part A (agent access and the Claude connector), `ai-assistants.md` (assistant platform core and story/bug assistants). `integrations.md` Part B (chat core + Slack) is Release 2.
 
 ## 1. Problem
 pm-hub is an AI-agent-first system. Phase 1 must let a person **and an agent** sign in, work in a
@@ -30,7 +30,7 @@ vision's personas until validated with design partners.
 3. When work arrives, I (or an agent) want to capture an issue in seconds, in a structured template agents can read.
 4. When I plan a sprint, I want issues in a cycle with visible progress.
 5. When I work an issue, I want to change state, assignee, priority quickly, or assign it to an agent.
-6. When an agent wants to do something risky (bulk, destructive, privilege), I want to approve it first, and undo anything an agent did.
+6. When an agent wants to do something risky (bulk, destructive, privilege), I want to approve it first, and undo what an agent did.
 7. When something happens (bug filed, state changed), I want the right agent to react within the limits I set.
 8. When I return to an issue, I want comments and a full history of who did what, person or agent, and on whose behalf.
 
@@ -45,168 +45,241 @@ Targets are **proposals** (no baselines).
 | Time from sign-up to first issue created (median), human or agent | < 3 minutes |
 | Share of new workspaces that connect at least one agent within 7 days | Track |
 | p95 issue list load for a 1,000-issue project | < 1.0 s server render |
-| Agent surface parity: Phase 1 operations exposed via MCP with a passing parity test | 100% (Definition of Done) |
+| Agent surface parity: MVP operations exposed via MCP with a passing parity test | 100% (Definition of Done) |
 | Cross-tenant incidents (people or agents) | 0 (hard requirement) |
 
 ## 5. Scope
 **Execution (human UI and agent surface for each):**
 - Authentication with Supabase Auth (email/password, magic link, password reset); session refresh via `proxy.ts`.
-- Workspace creation and onboarding; switcher.
+- Workspace creation and onboarding (humans only in the MVP); switcher.
 - Invitations (organization-free, per workspace) with roles; member roster, role change, removal, leave.
-- Projects (create with key, lead, optional existing program; list; edit details).
+- Projects (create with key, lead, optional existing program; list).
 - Issues: create; list; board with drag between states and reorder; detail with editable title,
   description, type, state, priority, assignee (people or agents), estimate, parent, cycle, dates, labels.
-- Comments; @mentions of people and agents; complete activity history.
-- Cycles; labels; search; basic filters.
+- Comments; @mentions of people and agents; complete activity history with machine-readable references.
+- Cycles; labels; search.
 - Structured issue templates per type (agent-readable context).
 
-**Agent platform (moved into the MVP by the agent-first decision):**
+**Agent platform:**
 - Shared, validated service layer with an operation registry; every op flagged for agent exposure and approval class.
+- Server-side principal model: opaque hashed credentials, server-minted short-lived JWTs with principal claims, claim-aware RLS helpers.
 - Agent principals as workspace members with roles; agent member credentials.
-- User-delegated credentials: personal API tokens and the OAuth-based Claude MCP connector (`integrations.md` INT-01..INT-14).
-- Attribution of every agent action: actor (agent or user), on-behalf-of human, and client (INT-02).
-- Approvals model and inbox; autonomy policies per agent and action; revert of agent actions.
-- Domain events outbox and agent triggers (events and schedules) under limits and metering.
-- Assistant platform core with "Write with agent" / "Review with agent" for stories and bugs (`ai-assistants.md` AI-01..AI-10; AI-11/12 at p2).
+- Personal API tokens and the MCP endpoint (M1); the OAuth-based Claude.ai connector (M2).
+- Attribution of every agent action: actor, on-behalf-of human, client, credential, approval (written by the database).
+- Approvals (table, gate, executor) and inbox; autonomy policies; revert of agent field changes.
+- Domain events outbox (written by triggers), dispatcher, scheduled events, and agent triggers; customers' agents poll `list_events`.
+- Assistant platform core with "Write with agent" / "Review with agent" for stories and bugs.
 
-## 6. Cut or deferred to make room (agent capabilities were not cut)
+## 6. Cut, deferred, or dropped
 | Item | Decision |
 |---|---|
-| MVP-27 Command palette | **Deferred to Phase 1.5** (UI polish) |
-| MVP-28 Keyboard shortcuts and help overlay | **Deferred to Phase 1.5** (UI polish) |
-| MVP-25 Filters on list and board | Kept at **p2**, first cut if capacity is short (agents already filter via `search_issues`) |
-| MVP-17 Edit project details | Kept at p2; cut candidate |
-| Saved views, advanced filters (date ranges, OR across fields) | Out of scope |
-| Chat integrations core + Slack (`integrations.md` Part B) | Release 2 (after MVP) |
+| MVP-10 RLS hardening | **Replaced by GitHub issue #3** (filed; in progress). #3 must merge before MVP-11, MVP-29a, and INT-01a. |
+| MVP-17 Edit project details | **Deferred to Phase 1.5** |
+| MVP-25 Filters on list and board | **Deferred to Phase 1.5** (agents filter via `list_issues`/`search_issues`) |
+| MVP-27 Command palette | **Deferred to Phase 1.5** |
+| MVP-28 Keyboard shortcuts and help overlay | **Deferred to Phase 1.5** |
+| MVP-04 AC6: agent creates a workspace | **Dropped from the MVP** (open question 5) |
+| MVP-34 AC3: "Revert all" for a bulk action | **Deferred to Phase 2** |
+| INT-11 `bulk_update_issues`, AI-11 triage flow, AI-12 epic breakdown | **Deferred to Phase 2** |
+| INT-30 "Ask pm-hub" in chat | **Dropped from Release 2** (revisit later) |
+| Chat core + Slack | Release 2 |
 | Microsoft Teams, Zoom (Team Chat and meetings), Google Chat | Deferred (later phase) |
-Note: the original scope listed "keyboard-first navigation"; the human's agent-first instruction prioritizes agent capability over UI polish, so this is a deliberate change the human should confirm.
+The original scope said "keyboard-first navigation". Deferring the palette and shortcuts trades UI polish for agent capability, which follows the agent-first instruction. The human should confirm it (open question 1).
 
 ## 7. Out of scope (Phase 1)
 - Programs UI, dependencies UI, Gantt, milestones (Phase 3). Agents can link dependencies via INT-09.
 - Editing workflow states; realtime live updates; attachments; rich-text editor (Markdown, safely rendered).
-- Issue deletion in the UI and moving issues between projects (schema blocks moves); project key changes.
+- Issue deletion and moving issues between projects; project key changes; project edit UI (Phase 1.5).
 - SSO/SAML, SCIM, organizations, billing (Phase 5). Public REST API (Phase 2; MCP is the Phase 1 agent surface).
-- Custom user-defined agents (Phase 5). Built-in agents beyond assistants, triage, and breakdown.
+- Push delivery of events to customer agents (webhooks, Phase 2); custom user-defined agents (Phase 5).
 
 ## 8. Agent-first rules for every story in this PRD
 1. **Definition of Done includes the agent surface.** Each story names its MCP tool(s), backed by registry
    op(s), and includes a parity AC: the tool produces the same result and DB state as the UI path, and
-   is refused for read-only scopes and viewer roles. Tools are exposed generically from the registry by INT-06.
-2. **Roles apply to agents.** Wherever a story says owner/admin/member/viewer, agent members holding that
-   role get the same rights. Delegated user credentials are additionally capped by scope. An agent acting
-   on behalf of a human must never exceed **either** its own role **or** the human's permissions
-   (architect: ADR required on how RLS evaluates this).
-3. **Approval classes.** Every mutating op declares an approval class: `none`, `bulk`, `destructive`, or
-   `privilege`. For agent principals, `bulk`, `destructive`, and `privilege` always create a pending approval
-   (MVP-31) regardless of autonomy settings; agents can never approve.
-4. **Attribution.** Every write by an agent records actor, on-behalf-of, and client (INT-02).
+   is refused for read-only scopes and viewer roles. INT-06a exposes tools generically from the registry.
+2. **Credentials never become Supabase JWTs in clients.** Personal tokens, agent credentials, and OAuth
+   tokens are opaque, ≥256-bit, and stored hashed. They are resolved through `resolve_credential(secret)`
+   (SECURITY DEFINER, no service role). The server then mints a short-lived JWT carrying principal claims
+   (principal, on_behalf_of, workspace pin, scope, via, credential id, approval id). That JWT never leaves
+   the server. RLS denies a token issued to an OAuth client that pm-hub did not mint.
+3. **Roles apply to agents, enforced in the database.** Permission helpers are claim-aware: the workspace pin,
+   the write scope, and **agent role ∩ the delegating human's role**. Wherever a story says
+   owner/admin/member/viewer, agent members with that role get the same rights, never more than their human.
+4. **Approval gating applies to every non-web credential.** For agent members, personal tokens, and OAuth
+   grants, ops of class `bulk`, `destructive`, or `privilege` create a pending approval. This includes Claude
+   acting through a user's own grant, which *is* that user. Until the approvals stories land (MVP-31a..c),
+   those ops refuse non-web credentials with `approval_unavailable`. **Deciding approvals, accepting
+   invitations, and managing credentials require an interactive web session**, and the RPC checks this.
+   Being "not an agent" is not enough.
+5. **Invariants live in the database, not the service layer**, because humans can write through PostgREST.
+   These are: the assignee, lead, and reporter must be members (#3); activity rows; attribution columns; and
+   domain events (written by triggers). The service layer adds validation, consistent errors, and ergonomics only.
+6. **Attribution.** Every write records actor, on-behalf-of, via, credential, and approval from JWT claims (INT-01a).
 
 ## 9. Dependencies
-- Supabase project with Auth email templates and SMTP (ops, human-owned); invitation email provider decision.
-- ADRs (architect): agent principal model (MVP-29: e.g. agents as `auth.users` rows flagged as agents so existing
-  `assignee_id`/`actor_id` FKs and RLS work unchanged, vs a separate principal table requiring schema changes);
-  on-behalf-of permission intersection; delegated sessions (INT-01); approvals execution model (MVP-31); events/outbox
-  and scheduler (MVP-35/36, hosting-dependent); Claude API usage (AI-01).
-- database-engineer owns all migrations (MVP-10, 11, 24, 26, 29, 31, 33, 35, 37, 38 and INT-02, INT-12 need migrations).
+- GitHub issue **#3** (RLS and integrity hardening) must merge before MVP-11, MVP-29a, and INT-01a.
+- Supabase project with Auth email templates and SMTP (ops, human-owned); hosting decision (open question 9).
+- New dependencies to approve: MCP SDK, Anthropic SDK, `jose` (open question 8).
+- **ADRs (architect writes; must be accepted before the listed stories start):**
+  | ADR | Topic | Before |
+  |---|---|---|
+  | 0005 | Principal model, claim-aware RLS, token custody | INT-01a, MVP-29a, INT-12 |
+  | 0006 | Operation registry and approval classes | MVP-03 |
+  | 0007 | MCP server | INT-06a |
+  | 0008 | OAuth authorization server: adopt vs build | after INT-00 spike, before INT-03 |
+  | 0009 | Approvals execution | MVP-31a, MVP-33 |
+  | 0010 | Activity/audit with ids and revert | MVP-24, MVP-34 |
+  | 0011 | Outbox, dispatcher, scheduler, hosting | MVP-35a |
+  | 0012 | Claude API usage, assistant runtime, eval harness | AI-01, AI-09 |
+  | 0013 | Invitation delivery and Auth Admin service-role exception | MVP-11, MVP-29b |
+  | 0014 | Secrets encryption | INT-16b |
+  | 0015 | Chat core contract | INT-15a |
+- database-engineer owns all migrations (INT-01a, MVP-11, 24, 26, 29a, 31a, 33, 35a, 37, 38, INT-12, and others as specs require).
 
 ## 10. Risks
 | Risk | Mitigation |
 |---|---|
-| Supabase exposes PostgREST directly, so RLS (not the service layer) is the real boundary, for agent principals too. | MVP-10 hardens known gaps; MVP-29 re-runs the RLS suite as an agent principal. |
-| Comments UPDATE policy checks only `author_id` and `comments_inherit_ws` fires on INSERT only, so an author appears able to rewrite `workspace_id`/`issue_id` to another tenant's ids. Same pattern for `issue_labels`. **Unverified; no test covers it.** | MVP-10 (write failing tests first). Recommend filing as `type:bug` now. |
-| `members_update` lets an admin change an owner's role; nothing prevents removing or demoting the last owner. | MVP-10. |
-| Any member can delete a project (cascade) via PostgREST. | MVP-10 restricts to owner/admin (assumption). |
-| Agent acting on behalf of a human escalates beyond the human's permissions (or vice versa). | Rule 2 in section 8; ADR; tests in MVP-29/MVP-31. |
-| Approval spoofing: an agent approves its own proposal, or approval executes a changed payload. | MVP-31: agents cannot approve; approval binds to an immutable payload hash; re-validated at execution. |
-| Event-triggered agents loop (agent A's change triggers agent B triggers A) or run away on cost. | MVP-36: loop guard (no trigger on events caused by the same agent chain beyond depth N), rate limits, metering. |
-| Issue keys are unique per workspace only; unscoped key lookup resolves another tenant's issue. | Key resolution always uses the principal's workspace (MVP-14, MVP-26, INT-07). |
-| Stored XSS in Markdown content. | Safe rendering ACs. |
-| MVP is now large (about 60 stories across three PRDs). | Thin slice first; explicit cut list (section 6); p2 items are cut candidates. |
-| Next.js 16 API differences; per-user caching of tenant data. | Read bundled docs; AC in MVP-01/05. |
+| Supabase exposes PostgREST directly, so RLS (not the service layer) is the real boundary, for every principal. | #3; rule 5 (invariants in DB); MVP-29a re-runs the RLS suite as an agent principal. |
+| Cross-tenant UPDATE re-pointing and a confirmed viewer→admin escalation in the current schema. | GitHub issue #3 (in progress); blocks MVP-11, MVP-29a, INT-01a. |
+| The JWT-minting key equals the power to impersonate any user. | ADR 0005; one minting module plus a lint rule (INT-01b); JWTs never leave the server; security review. |
+| Narrow service-role exceptions (Auth Admin API to create agent users; possibly invitation delivery) widen the blast radius. | ADR 0013; single allow-listed modules; lint; human approval (open question 8). |
+| An agent acting on behalf of a human exceeds either party's permissions. | Claim-aware helpers enforce role ∩ role in the DB (INT-01a, MVP-29a), with tests. |
+| Approval spoofing or payload swap. | Web-session check in `decide_approval`; canonical input hash; executor re-validates and re-authorizes (MVP-31a..c). |
+| Event-triggered agents loop or run away on cost. | Depth guard, rate limits, metering (MVP-36a, INT-06b, AI-03). |
+| Issue keys are unique per workspace only. | Key resolution always uses the principal's workspace pin. |
+| Stored XSS in Markdown content. | Safe-rendering ACs. |
+| MVP size (65 stories across three PRDs). | Milestones M1/M2; parallel tracks; explicit cut list (section 6). |
+| Next.js 16 API differences; per-user caching of tenant data. | Read bundled docs; ACs in MVP-01/05. |
 
-## 11. Open questions
-1. Invitation email provider (Supabase `inviteUserByEmail` needs the service role and an ADR; alternatives: transactional email provider or copy-link only for MVP).
-2. Project delete: owner/admin only (proposed)? Issue delete or archive in Phase 1?
-3. Project keys immutable (proposed)?
-4. Removed member's assigned issues: keep and show "Former member" (proposed)? `profiles_select` hides removed users' profiles.
-5. Concurrent edits: per-field last-write-wins acceptable for MVP (assumption)?
-6. Agent principal model (ADR): agents as flagged `auth.users` rows (proposed for FK/RLS compatibility) or a separate principal table?
-7. Which roles may an agent member hold? Proposed: member or viewer only; never owner/admin in Phase 1.
-8. Can a project be linked to a program when there is no program UI? Proposed: picker shows existing programs only.
-9. Confirm deferring command palette and keyboard shortcuts to Phase 1.5 (original scope said "keyboard-first").
-10. Who can approve: the on-behalf-of human, any admin, or both (proposed: the human the agent acted for if they hold the required permission, otherwise owners/admins)?
-11. Approval expiry default (proposed 72 h) and whether approvals can be delegated.
-12. Should agent members count toward seat limits (plan question, Phase 5)?
+## 11. Open questions for the human (consolidated across all three PRDs, with recommendations)
+**Product**
+1. Defer the command palette, keyboard shortcuts, filters UI, and project edit UI to Phase 1.5? *Recommend: yes.*
+2. Is M1 via a personal token + MCP (Claude Code or the Claude API) acceptable, with the Claude.ai OAuth connector as M2? Keep REST out of Phase 1? *Recommend: yes to both.*
+3. Project delete owner/admin only; no issue delete in Phase 1 (cancel instead); project keys immutable; removed members stay as assignees shown as "Former member"? *Recommend: yes to all.*
+4. Invitations: send by copy-link plus a transactional email provider behind config, rather than Supabase `inviteUserByEmail` (which needs the service role)? Also remove admins' ability to add existing users directly without an invitation? *Recommend: yes and yes.*
+
+**Agents and security**
+5. Agent members may hold only member or viewer roles, may not create workspaces in the MVP, and seat counting waits for Phase 5? *Recommend: yes.*
+6. Who decides an approval, and when does it expire? *Recommend: the human the agent acted for, if they hold the needed permission, otherwise owners/admins; expiry 72 h.*
+7. Should gated actions (bulk, destructive, privilege) need approval even through a user's own delegated token, e.g. Claude acting as the user? *Recommend: yes, for all non-web credentials. The user approves in one click in the web inbox.*
+8. Approve the new dependencies (MCP SDK, Anthropic SDK, `jose`) and the narrow service-role exceptions (Auth Admin API to create agent users; invitation delivery only if needed)? *Recommend: approve, limited to single allow-listed modules enforced by lint.*
+9. OAuth grants pinned to one workspace with `read` / `read+write` scopes; access token 1 h, refresh 30 days sliding with rotation, personal token max 1 year; viewers may hold read-only tokens? *Recommend: yes.*
+
+**Platform and cost**
+10. Hosting: Vercel plus hosted Supabase. Which plan tiers? *Recommend: start on paid tiers (Pro) of both, and confirm in ADR 0011 that the scheduler features we rely on (pg_cron/pg_net or Vercel Cron) exist on those tiers.*
+11. May workspace content go to the Claude API by default, or only after admin opt-in? Is zero data retention required? How long do we keep prompts and outputs? *Recommend: assistants off until an admin opts in per workspace; pursue zero-retention terms before GA; keep only metrics and the invocation metadata, not full prompts.*
+12. Release 2 Slack defaults: one Slack team per pm-hub workspace; unfurls and notifications off in externally shared channels unless an admin opts in; no dependence on Claude's own Slack app supporting custom connectors (unknown). *Recommend: yes.*
 
 ---
 
-## Appendix A: Release backlog (all three PRDs, build order)
-Thin end-to-end slice first, operable by a human **and** an agent: sign in → workspace → project → issues,
-with a personal token driving the same flow through MCP.
+## Appendix A: Release backlog (all three PRDs)
 
-### A1. Thin slice (human + agent)
+### Milestones
+- **M1: human and Claude agent end to end.** A human, and a Claude agent (Claude Code or the Claude API using a personal token and MCP), can each go sign in → workspace → project → create and list issues.
+  Critical path: **#3 ∥ MVP-01 → MVP-02 ∥ MVP-03 → INT-01a → INT-01b → MVP-04 → MVP-05 → INT-12 (with a minimal token page) → INT-06a → MVP-06 → MVP-07 → MVP-08.**
+- **M2: Claude.ai OAuth connector.** INT-00 (spike) → INT-03 → INT-04a → INT-04b → INT-05 → INT-14.
+- **After M1, in parallel:**
+  - Execution: MVP-14 onward.
+  - Assistants: AI-09 ∥ AI-01 → AI-02, AI-03 → AI-06 → AI-07.
+  - Agent platform: MVP-29a → 29b → 30; 31a → 31b → 31c → 32 → 33; 35a → 35b → 36a → 36b.
+- **Release 2:** chat core + Slack (`integrations.md` Part B).
+
+### A1. M1 (in order)
 | # | ID | Title | Size | Pri | Area | Depends on |
 |---|---|---|---|---|---|---|
+| 0 | #3 | RLS and integrity hardening (existing issue) | n/a | p0 | area:platform | none |
 | 1 | MVP-01 | Supabase clients and session refresh via proxy.ts | S | p0 | area:platform | none |
 | 2 | MVP-02 | Email/password sign-up, sign-in, sign-out | M | p0 | area:platform | MVP-01 |
 | 3 | MVP-03 | Shared domain service layer and operation registry | M | p0 | area:platform | MVP-01 |
-| 4 | INT-01 | Delegated principal sessions for non-browser callers | M | p0 | area:platform | MVP-03 |
-| 5 | MVP-04 | Create a workspace and first-run onboarding | M | p0 | area:execution | MVP-02, MVP-03 |
-| 6 | MVP-05 | Workspace-scoped app shell, routing, and switcher | M | p0 | area:execution | MVP-04 |
-| 7 | INT-12 | Personal API tokens | M | p0 | area:agents | INT-01, MVP-05 |
-| 8 | INT-06 | MCP Streamable HTTP endpoint exposing registry ops | M | p0 | area:agents | INT-01, INT-12 |
-| 9 | MVP-06 | Create and list projects | M | p0 | area:execution | MVP-05, INT-06 |
-| 10 | MVP-07 | Create an issue | M | p0 | area:execution | MVP-06 |
-| 11 | MVP-08 | Project issue list view | M | p0 | area:execution | MVP-07 |
-| 12 | INT-02 | Attribution of agent actions (actor, on-behalf-of, client) | M | p0 | area:agents | INT-01, MVP-07 |
+| 4 | INT-01a | Claim-aware RLS helpers and attribution columns (DB) | M | p0 | area:platform | #3, MVP-03 |
+| 5 | INT-01b | Credential verifier, JWT-minting module, service context (app) | M | p0 | area:platform | INT-01a |
+| 6 | MVP-04 | Create a workspace and first-run onboarding | M | p0 | area:execution | MVP-02, MVP-03, INT-01b |
+| 7 | MVP-05 | Workspace-scoped app shell, routing, and switcher | M | p0 | area:execution | MVP-04 |
+| 8 | INT-12 | Personal API tokens (with minimal token page) | M | p0 | area:agents | INT-01b, MVP-05 |
+| 9 | INT-06a | MCP Streamable HTTP endpoint exposing registry ops | M | p0 | area:agents | INT-01b, INT-12 |
+| 10 | MVP-06 | Create and list projects | M | p0 | area:execution | MVP-05, INT-06a |
+| 11 | MVP-07 | Create an issue | M | p0 | area:execution | MVP-06 |
+| 12 | MVP-08 | Project issue list view | M | p0 | area:execution | MVP-07 |
 
-### A2. Agent platform foundation
+### A2. M2: Claude.ai connector
 | ID | Title | Size | Pri | Area | Depends on |
 |---|---|---|---|---|---|
-| MVP-10 | RLS hardening: update-time integrity and role safety | M | p0 | area:platform | none (any time before MVP-11/MVP-29) |
-| MVP-29 | Agent members: agents as workspace principals with roles | M | p0 | area:platform | MVP-05, MVP-10, INT-01 |
-| MVP-30 | Agent member credentials | M | p0 | area:agents | MVP-29, INT-06 |
-| MVP-31 | Approvals model: proposals, approve, reject, execute | L | p0 | area:agents | MVP-03, INT-02, MVP-29 |
-| MVP-32 | Approvals inbox | M | p0 | area:agents | MVP-31 |
-| MVP-33 | Autonomy policies per agent and action | M | p1 | area:agents | MVP-31 |
-| MVP-34 | Revert agent actions | M | p1 | area:agents | INT-02, MVP-24 |
-| MVP-35 | Domain events outbox | M | p1 | area:platform | MVP-03 |
-| MVP-36 | Agent triggers on events and schedules | M | p1 | area:agents | MVP-33, MVP-35, AI-03 |
-| MVP-37 | Mentions of people and agents | M | p1 | area:execution | MVP-23, MVP-29, MVP-35 |
-| MVP-38 | Structured issue templates per type | M | p1 | area:execution | MVP-14 |
+| INT-00 | Spike: can Supabase's OAuth 2.1 server serve the connector? (1 day, time-boxed) | S | p0 | area:agents | INT-01b |
+| INT-03 | OAuth discovery metadata and client registration | M | p0 | area:agents | INT-00 |
+| INT-04a | Authorize endpoint: PKCE, redirect validation, code issuance | M | p0 | area:agents | INT-03 |
+| INT-04b | Consent UI: workspace and scope picker, CSRF, frame-ancestors | M | p0 | area:agents | INT-04a, MVP-05 |
+| INT-05 | Token, refresh rotation, and revocation (opaque, hashed) | M | p0 | area:agents | INT-04a |
+| INT-14 | "Connect Claude" setup page | S | p1 | area:agents | INT-06a |
+If the spike says yes, INT-03..05 collapse to configuration, a claims hook, the consent page, and a grants table (sizes shrink; IDs keep).
 
-### A3. Claude connector (from `integrations.md` Part A)
-INT-03, INT-04, INT-05 (OAuth, p0), INT-07, INT-08, INT-10 (p0), INT-13 (p1), INT-09, INT-11, INT-14 (p2). See that PRD for the table.
+### A3. Agent platform and agent access (after M1)
+| ID | Title | Size | Pri | Area | Depends on |
+|---|---|---|---|---|---|
+| INT-02 | Attribution badges and attribution fields in MCP output | S | p0 | area:agents | INT-01a, MVP-14 |
+| INT-06b | Per-credential rate limiting (Postgres token bucket) | S | p0 | area:agents | INT-06a |
+| INT-07 | Key and name resolution in all tools | M | p0 | area:agents | INT-06a, MVP-14 |
+| INT-08 | Claude connector core tool set and end-to-end conformance | M | p0 | area:agents | INT-05, INT-07, MVP-21, MVP-23, MVP-26 |
+| INT-09 | Dependency service op and `link_dependency` tool | S | p2 | area:agents | INT-06a |
+| INT-10 | Prompt-injection defenses and evals | M | p0 | area:agents | INT-07, INT-08, AI-09 |
+| INT-13 | Connected agents and tokens admin page | M | p1 | area:agents | INT-05, INT-12, MVP-13, MVP-30 |
+| MVP-29a | Agent principals in the database (agents table, profiles.kind, guards) | M | p0 | area:platform | #3, INT-01a |
+| MVP-29b | Add agent members: Auth Admin module, roster, assignee badges | M | p0 | area:platform | MVP-29a, MVP-05 |
+| MVP-30 | Agent member credentials | M | p0 | area:agents | MVP-29b, INT-06a |
+| MVP-31a | Approvals table, state machine, `decide_approval` with web-session check | M | p0 | area:agents | MVP-03, INT-01a |
+| MVP-31b | Registry approval gate: canonical input, hash, preview, `approval_required` | M | p0 | area:agents | MVP-31a |
+| MVP-31c | Approval executor: re-validate, re-authorize, version checks, exactly-once | M | p0 | area:agents | MVP-31b |
+| MVP-32 | Approvals inbox | M | p0 | area:agents | MVP-31c |
+| MVP-33 | Autonomy policies per agent and action | M | p1 | area:agents | MVP-31c, MVP-29b |
+| MVP-34 | Revert agent field changes | M | p1 | area:agents | MVP-24, INT-02 |
+| MVP-35a | Domain events outbox written by triggers | M | p1 | area:platform | #3, MVP-07 |
+| MVP-35b | Event dispatcher, delivery/retry, scheduled events | M | p1 | area:platform | MVP-35a |
+| MVP-36a | Agent trigger configuration, matching, loop guard, limits | M | p1 | area:agents | MVP-33, MVP-35b, AI-03 |
+| MVP-36b | Agent run executor under the agent principal | M | p1 | area:agents | MVP-36a, AI-01 |
 
-### A4. Assistants (from `ai-assistants.md`)
-AI-01, AI-02, AI-03, AI-09, AI-06, AI-07 (p0); AI-04, AI-05, AI-08, AI-10 (p1); AI-11, AI-12 (p2). See that PRD for the table.
-
-### A5. Execution features
+### A4. Execution features (after M1)
 | ID | Title | Size | Pri | Area | Depends on |
 |---|---|---|---|---|---|
 | MVP-09 | Magic link sign-in and password reset | M | p1 | area:platform | MVP-02 |
-| MVP-11 | Invitations data model and accept RPC | M | p0 | area:platform | MVP-10 |
-| MVP-12 | Invite members and accept an invitation | M | p0 | area:execution | MVP-05, MVP-11, MVP-31 |
-| MVP-13 | Member roster, role changes, removal, and leaving | M | p1 | area:execution | MVP-05, MVP-10, MVP-31 |
+| MVP-11 | Invitations data model and accept RPC | M | p0 | area:platform | #3 |
+| MVP-12 | Invite members and accept an invitation | M | p0 | area:execution | MVP-05, MVP-11 |
+| MVP-13 | Member roster, role changes, removal, and leaving | M | p1 | area:execution | MVP-05, #3 |
 | MVP-14 | Issue detail page with title and description editing | M | p0 | area:execution | MVP-08 |
 | MVP-15 | Edit issue properties | M | p0 | area:execution | MVP-14 |
 | MVP-16 | Parent issues and sub-issues | S | p1 | area:execution | MVP-15 |
-| MVP-17 | Edit project details | S | p2 | area:execution | MVP-06 |
 | MVP-18 | Board view with drag between states and reorder | M | p1 | area:execution | MVP-15 |
-| MVP-19 | Manage workspace labels | S | p1 | area:execution | MVP-05, MVP-31 |
+| MVP-19 | Manage workspace labels | S | p1 | area:execution | MVP-05 |
 | MVP-20 | Apply labels to issues | S | p1 | area:execution | MVP-15, MVP-19 |
 | MVP-21 | Cycles: create, edit, list, progress | M | p1 | area:execution | MVP-06 |
 | MVP-22 | Assign issues to cycles | S | p1 | area:execution | MVP-15, MVP-21 |
-| MVP-23 | Comments on issues | M | p1 | area:execution | MVP-10, MVP-14, INT-02 |
-| MVP-24 | Complete activity history and issue timeline | M | p1 | area:execution | MVP-15, MVP-20, MVP-23, INT-02 |
-| MVP-25 | Filters on list and board | M | p2 | area:execution | MVP-18, MVP-20, MVP-22 |
+| MVP-23 | Comments on issues | M | p1 | area:execution | #3, MVP-14, INT-02 |
+| MVP-24 | Complete activity history with ids and attribution | M | p1 | area:execution | MVP-15, MVP-20, MVP-23, INT-01a |
 | MVP-26 | Workspace search | M | p1 | area:execution | MVP-14 |
+| MVP-37 | Mentions of people and agents | M | p1 | area:execution | MVP-23, MVP-29b, MVP-35a |
+| MVP-38 | Structured issue templates per type | M | p1 | area:execution | MVP-14 |
 
-### A6. Deferred to Phase 1.5 (not in the proposed MVP backlog)
-| ID | Title | Size | Pri | Area | Depends on |
-|---|---|---|---|---|---|
-| MVP-27 | Command palette | M | p3 | area:execution | MVP-07, MVP-26 |
-| MVP-28 | Keyboard shortcuts and help overlay | M | p3 | area:execution | MVP-15, MVP-27 |
+### A5. Assistants
+AI-09 ∥ AI-01 → AI-02, AI-03 → AI-06 → AI-07 (p0); AI-04, AI-05, AI-08, AI-10 (p1). See `ai-assistants.md`.
+
+### A6. Deferred (bodies kept; not in the proposed MVP backlog)
+| ID | Title | Size | Target | Depends on |
+|---|---|---|---|---|
+| MVP-17 | Edit project details | S | Phase 1.5 | MVP-06 |
+| MVP-25 | Filters on list and board | M | Phase 1.5 | MVP-18, MVP-20, MVP-22 |
+| MVP-27 | Command palette | M | Phase 1.5 | MVP-07, MVP-26 |
+| MVP-28 | Keyboard shortcuts and help overlay | M | Phase 1.5 | MVP-15, MVP-27 |
+| INT-11 | `bulk_update_issues` via approvals | M | Phase 2 | INT-07, MVP-31c |
+| AI-11 | Bug triage default flow | M | Phase 2 | AI-08, MVP-33, MVP-36b |
+| AI-12 | Epic story breakdown with approval | M | Phase 2 | AI-07, MVP-31c |
+
+### Counts
+MVP (M1 + M2 + after M1): **65 stories**: Execution 25, agent platform and access 21, Claude.ai connector 9, assistants 10 (epics in section 12). Release 2 chat: 17. Deferred with bodies: 7. Dropped: MVP-10 (replaced by #3), INT-30.
+
+## 12. Proposed epics
+1. **Execution MVP** (25): MVP-01..09, 11..16, 18..24, 26, 37, 38.
+2. **Agent platform and agent access** (21): INT-01a, INT-01b, INT-02, INT-06a, INT-06b, INT-07, INT-12, INT-13, MVP-29a, MVP-29b, MVP-30, MVP-31a, MVP-31b, MVP-31c, MVP-32, MVP-33, MVP-34, MVP-35a, MVP-35b, MVP-36a, MVP-36b.
+3. **Claude.ai connector** (9; M2 plus connector hardening): INT-00, INT-03, INT-04a, INT-04b, INT-05, INT-08, INT-09, INT-10, INT-14.
+4. **Lifecycle assistants v1** (10): AI-01..AI-10.
+5. **Chat core + Slack** (17; Release 2): INT-15a, INT-15b, INT-16a, INT-16b, INT-17..INT-29.
 
 Labels on every story: `type:story`, `priority:<pri>`, `<area>`.
 
@@ -215,7 +288,7 @@ Labels on every story: `type:story`, `priority:<pri>`, `<area>`.
 ## Appendix B: Story bodies
 
 ### MVP-01: Supabase clients and session refresh via proxy.ts
-Size S · p0 · area:platform · Depends on: none
+Size S · p0 · area:platform · Depends on: none · **M1**
 
 ## User story
 As an engineer building pm-hub, I want typed server, browser, and proxy Supabase clients with automatic session refresh, so that every request runs as the signed-in user under RLS.
@@ -223,20 +296,20 @@ As an engineer building pm-hub, I want typed server, browser, and proxy Supabase
 - [ ] AC1: Given required env vars are missing or malformed, When the app starts or a server module loads env, Then it fails fast with an error naming the missing variable (validated with zod).
 - [ ] AC2: Given a signed-in user whose access token has expired but whose refresh token is valid, When they request any page, Then `proxy.ts` refreshes the session, writes updated cookies, and the page renders as that user.
 - [ ] AC3: Given an unauthenticated visitor, When they request a route under the authenticated app area, Then they are redirected to `/sign-in` with a `next` parameter that only accepts same-origin relative paths.
-- [ ] AC4: Given the codebase, When `npm run lint` runs, Then a rule or test fails if the service-role key is referenced outside an allow-listed module (initially none).
+- [ ] AC4: Given the codebase, When `npm run lint` runs, Then a rule or test fails if the service-role key is referenced outside the allow-listed modules approved by ADR (initially only the Auth Admin module from ADR 0013); JWT minting is restricted to one module by a separate rule (INT-01b).
 - [ ] AC5: Given a server component or server action, When it obtains a Supabase client, Then the client is user-scoped (cookie session), and authenticated responses are not shared across users by any cache (Cache Components); a test proves two users never receive each other's cached data.
 - [ ] AC6 (agent): Given a request to the MCP or API routes carrying a bearer token and no cookie, When `proxy.ts` runs, Then it is not redirected to sign-in and the handler returns a JSON 401/403 rather than HTML.
 ## Tenancy & permissions
 No tenant data is introduced. Establishes that all request paths use the user-scoped client so RLS applies. The service role must not be reachable from request code.
 ## Agent/API surface
-Session plumbing for browsers; the same client-factory contract produces delegated principal sessions for agents (INT-01), so agent and human requests share one user-scoped data path.
+Session plumbing for browsers; the same client-factory contract produces delegated principal sessions for agents (INT-01b), so agent and human requests share one user-scoped data path.
 ## Out of scope
-Sign-in UI (MVP-02), OAuth for agents (INT-01..05).
+Sign-in UI (MVP-02), credentials and OAuth for agents (INT-01a..INT-05, INT-12).
 ## Test notes
 Expired access token plus valid refresh; revoked refresh token (must land on sign-in, not loop); open-redirect attempts in `next` (`//evil.com`, `https://evil.com`, `/\evil.com`); static assets and auth callback routes excluded from proxy matcher.
 
 ### MVP-02: Email/password sign-up, sign-in, sign-out
-Size M · p0 · area:platform · Depends on: MVP-01
+Size M · p0 · area:platform · Depends on: MVP-01 · **M1**
 
 ## User story
 As a new user, I want to sign up and sign in with email and password, so that I can access my workspaces.
@@ -258,7 +331,7 @@ Magic link and password reset (MVP-09), SSO (Phase 5), profile editing beyond de
 Duplicate sign-up for an existing email (no enumeration); unconfirmed account sign-in; email with mixed case; very long inputs; `next` param honored after sign-in.
 
 ### MVP-03: Shared domain service layer and operation registry
-Size M · p0 · area:platform · Depends on: MVP-01
+Size M · p0 · area:platform · Depends on: MVP-01 · ADR 0006 · **M1**
 
 ## User story
 As an AI agent (and as every pm-hub surface: UI, MCP, REST, Slack), I want each domain operation defined once with validated input and typed results, so that every surface behaves identically and permissions are never re-implemented per surface.
@@ -266,21 +339,21 @@ As an AI agent (and as every pm-hub surface: UI, MCP, REST, Slack), I want each 
 - [ ] AC1: Given an operation definition, When it is registered, Then it declares a stable name (e.g. `issues.create`), zod input and output schemas, a `readOnly` flag, a `destructive` flag, and the minimum role required (informational; RLS enforces).
 - [ ] AC2: Given a call with input that fails validation, When the operation runs, Then it returns a typed `validation_error` with field paths and does not touch the database.
 - [ ] AC3: Given a database error with SQLSTATE 42501, 23514, 23505, or 23503, or a write that RLS silently filtered (zero rows affected), When an operation runs, Then it returns `forbidden`, `invalid_reference`, `conflict`, or `not_found` respectively, never a raw database message.
-- [ ] AC4: Given a service context, When an operation runs, Then it uses only the context's user-scoped Supabase client and the context carries `userId`, `workspaceId` (when applicable), and `via` (e.g. `web`), ready for agent attribution (INT-02).
+- [ ] AC4: Given a service context, When an operation runs, Then it uses only the context's user-scoped Supabase client and the context carries `userId`, `workspaceId` (when applicable), and `via` (e.g. `web`), ready for agent attribution (INT-01b).
 - [ ] AC5: Given the registry, When a test enumerates it, Then every registered operation has a unit test for its validation and error mapping, and the test fails if a new operation lacks one.
 - [ ] AC6: Given the first operation `workspaces.listMine` exists, When a server action and a test harness call it with the same context, Then the results are identical (parity proof).
 - [ ] AC7 (agent): Given every mutating op, When registered, Then it declares `agentExposed` (default true; false requires a written justification in the registry) and an approval class (`none`, `bulk`, `destructive`, `privilege`), and a registry test fails if either is missing.
 ## Tenancy & permissions
 The service layer never takes `workspace_id` for child rows from input when the schema derives it; it never uses the service role. RLS remains the enforcement point; the layer only adds validation and consistent errors.
 ## Agent/API surface
-This is the agent surface's foundation. Each registered op declares `agentExposed` and an approval class; INT-06 exposes every agent-exposed op as an MCP tool without per-op adapter code; MVP-31 uses the approval class.
+This is the agent surface's foundation. Each registered op declares `agentExposed` and an approval class; INT-06 exposes every agent-exposed op as an MCP tool without per-op adapter code; MVP-31b uses the approval class.
 ## Out of scope
 REST routes, MCP transport, rate limiting (INT-06).
 ## Test notes
 Zero-row update under RLS maps to `not_found`/`forbidden` (not success); unknown fields in input are rejected (strict schemas); error messages contain no SQL or ids from other tenants.
 
 ### MVP-04: Create a workspace and first-run onboarding
-Size M · p0 · area:execution · Depends on: MVP-02, MVP-03
+Size M · p0 · area:execution · Depends on: MVP-02, MVP-03, INT-01b · **M1**
 
 ## User story
 As a new user with no workspace, I want to create a workspace with a name and URL slug, so that I have a place to plan work and invite my team.
@@ -290,18 +363,17 @@ As a new user with no workspace, I want to create a workspace with a name and UR
 - [ ] AC3: Given a valid name and slug, When I submit, Then `create_workspace()` runs, I am the owner, and I land on `/w/<slug>` with a prompt to create my first project.
 - [ ] AC4: Given a slug already taken by any workspace, When I submit, Then I see "slug unavailable" and no workspace is created; the message does not reveal the other workspace's name.
 - [ ] AC5: Given I already belong to workspaces, When I choose "New workspace" from the switcher, Then the same flow creates an additional workspace.
-- [ ] AC6 (agent): Given a user-delegated credential with `account:write` scope, When MCP `create_workspace` is called, Then the workspace is created with that user as owner, matching the UI path; the created workspace is not accessible with the calling credential until the user grants access; and agent member credentials or credentials without `account:write` get `forbidden`.
 ## Tenancy & permissions
 Any authenticated user can create a workspace and becomes its owner. Nothing about other workspaces is revealed except slug unavailability (unavoidable with globally unique slugs; noted as accepted).
 ## Agent/API surface
-Service op `workspaces.create`, MCP tool `create_workspace`, available only to user-delegated credentials carrying an `account:write` scope. The new workspace is **not** added to the calling credential (credentials stay pinned to one workspace); the agent needs a new grant to work in it.
+Service op `workspaces.create` (registry `agentExposed: false`, justified: agent credentials are pinned to one existing workspace, and the architect recommends no agent-created tenants in the MVP; open question 5). Agents obtain workspace context through `get_workspace` (MVP-05).
 ## Out of scope
 Workspace logo, slug change, workspace deletion UI, plan selection.
 ## Test notes
 Slug collision race (two submits); uppercase and whitespace in slug input; 100-char name limit; anonymous call to the RPC rejected; double-submit does not create two workspaces.
 
 ### MVP-05: Workspace-scoped app shell, routing, and switcher
-Size M · p0 · area:execution · Depends on: MVP-04
+Size M · p0 · area:execution · Depends on: MVP-04 · **M1**
 
 ## User story
 As a member of several workspaces, I want a sidebar shell scoped to one workspace and a switcher, so that I always know which tenant I am working in.
@@ -322,7 +394,7 @@ Workspace settings beyond members (MVP-13) and labels (MVP-19).
 Removed member with an open tab gets 404 on next navigation; slug case-sensitivity; viewer sees no write buttons; last-used workspace pointing at a workspace you were removed from.
 
 ### MVP-06: Create and list projects
-Size M · p0 · area:execution · Depends on: MVP-05, INT-06
+Size M · p0 · area:execution · Depends on: MVP-05, INT-06a · **M1**
 
 ## User story
 As a product manager, I want to create a project with a name, key, optional lead, and optional program, so that issues have a home and readable keys.
@@ -336,7 +408,7 @@ As a product manager, I want to create a project with a name, key, optional lead
 - [ ] AC7: Given I am a viewer, When I attempt to create a project (UI or direct service call), Then it is refused with `forbidden`.
 - [ ] AC8 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `create_project` / `list_projects` is called with input equivalent to the UI action, Then the result and database state match the UI path; and a read-only scope or a viewer-role principal gets `forbidden` and nothing changes.
 ## Tenancy & permissions
-Writers (owner/admin/member) create; viewers read only. Project list shows only this workspace. Lead and program must be in the same workspace (program enforced by `projects_check_refs`; lead membership validated by the service op, an **assumption** that the DB does not enforce it today; architect to decide whether a trigger is needed).
+Writers (owner/admin/member) create; viewers read only. Project list shows only this workspace. Lead and program must be in the same workspace (program enforced by `projects_check_refs`; lead membership enforced in the database by #3, on every path including PostgREST).
 ## Agent/API surface
 Service ops `projects.create`, `projects.list`; MCP tools `create_project`, `list_projects` (list includes workflow states).
 ## Out of scope
@@ -345,7 +417,7 @@ Creating programs (Phase 3), editing (MVP-17), deleting projects, custom workflo
 Lowercase key input auto-uppercased; 1-char and 11-char keys rejected; lead who is a member of another workspace only; forged `program_id` from another tenant (expect 23514); viewer direct PostgREST insert denied.
 
 ### MVP-07: Create an issue
-Size M · p0 · area:execution · Depends on: MVP-06
+Size M · p0 · area:execution · Depends on: MVP-06 · **M1**
 
 ## User story
 As an engineer, I want to create an issue from a quick-create dialog with only a title required, so that I can capture work in seconds.
@@ -354,20 +426,20 @@ As an engineer, I want to create an issue from a quick-create dialog with only a
 - [ ] AC2: Given I optionally set type, priority, assignee, and description in the dialog, When I submit, Then those values are saved.
 - [ ] AC3: Given the issue is created, When the dialog closes, Then I see a toast with the key (e.g. `MOB-1`) linking to the issue, and "create more" keeps the dialog open.
 - [ ] AC4: Given an empty or whitespace-only title or one over 500 chars, When I submit, Then I see a validation error and nothing is created.
-- [ ] AC5: Given an assignee picker, When it loads, Then it lists only members of this workspace, people and agent members (badged) once MVP-29 lands.
+- [ ] AC5: Given an assignee picker, When it loads, Then it lists only members of this workspace (people, and agent members badged once MVP-29b lands); and Given a non-member assignee or a forged `reporter_id` via any path including PostgREST, When inserted, Then the database refuses it or forces the reporter to the caller (#3).
 - [ ] AC6: Given I am a viewer, When I call `issues.create`, Then it returns `forbidden`.
 - [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `create_issue` is called with input equivalent to the UI action, Then the result and database state match the UI path; and a read-only scope or a viewer-role principal gets `forbidden` and nothing changes.
 ## Tenancy & permissions
-Writers create; viewers cannot. `workspace_id` is derived from the project by trigger; a forged value is ignored. Assignee must be a workspace member (service-layer validation; same assumption as MVP-06 AC5).
+Writers create; viewers cannot. `workspace_id` is derived from the project by trigger; a forged value is ignored. Assignee membership and reporter are enforced in the database (#3).
 ## Agent/API surface
-Service op `issues.create`; MCP tool `create_issue` (project by key; assignee may be a person or an agent member once MVP-29 lands).
+Service op `issues.create`; MCP tool `create_issue` (project by key; assignee may be a person or an agent member once MVP-29b lands).
 ## Out of scope
 Templates, attachments, creating in a state other than default from the dialog (set in detail).
 ## Test notes
 Concurrent creates produce unique sequential numbers; non-member assignee rejected; Markdown/HTML in title stored as text and rendered escaped.
 
 ### MVP-08: Project issue list view
-Size M · p0 · area:execution · Depends on: MVP-07
+Size M · p0 · area:execution · Depends on: MVP-07 · **M1**
 
 ## User story
 As an engineer, I want a dense list of a project's issues grouped by state, so that I can scan and open work quickly.
@@ -408,52 +480,37 @@ SSO, passkeys, social login.
 ## Test notes
 Open redirect via `next`; replayed link; rate limit on link requests; email case normalization.
 
-### MVP-10: RLS hardening: update-time integrity and role safety
-Size M · p0 · area:platform · Depends on: none (database-engineer; new migration)
-
-## User story
-As a workspace admin, I want the database to reject cross-tenant rewrites and unsafe role changes on every path, so that no member can move data into another tenant or lock out the owners.
-## Acceptance criteria
-- [ ] AC1: Given I authored a comment in workspace A, When I UPDATE it to set `workspace_id` or `issue_id` to workspace B's ids, Then the update is rejected or the values are re-derived so the row stays in A on an issue in A (SQL test).
-- [ ] AC2: Given an `issue_labels` row in workspace A, When a writer UPDATEs `issue_id` or `label_id` to rows in workspace B, Then the update is rejected (SQL test).
-- [ ] AC3: Given I am an admin (not owner), When I change an owner's role or remove an owner, Then it is denied.
-- [ ] AC4: Given a workspace with exactly one owner, When that owner demotes themselves, leaves, or is removed, Then it is denied with a clear error.
-- [ ] AC5: Given I am a member, When I delete a project via PostgREST, Then it is denied; owners and admins can delete (assumption; open question 2).
-- [ ] AC6: Given I am a viewer who authored a comment before being demoted, When I edit it, Then the outcome matches the decided policy (proposed: denied, since viewers are read-only) and is tested.
-- [ ] AC7: Given every tenant table, When `npm run test:db` runs, Then UPDATE paths with forged ids are covered for comments, issue_labels, cycles, workflow_states, and labels.
-## Tenancy & permissions
-This story exists to close possible cross-tenant writes found during PRD review (unverified; the first task is to write failing tests). No new data visible to anyone.
-## Agent/API surface
-Database enforcement that every principal inherits, including agent principals and delegated sessions; MVP-29 re-runs this suite as an agent principal.
-## Out of scope
-New features. Audit log (Phase 2).
-## Test notes
-Tests must run as `authenticated` with real JWT claims, not as superuser; include users who are writers in both A and B (legitimate dual membership) to confirm re-pointing across tenants is still rejected for comments/labels.
+### MVP-10: Replaced by GitHub issue #3
+Not proposed as a story. GitHub issue **#3** (filed; in progress via `/ship`) covers RLS hardening for every tenant table:
+UPDATE re-pointing (including a confirmed viewer→admin escalation), membership integrity, last-owner protection,
+forced `reporter_id`, member-only assignee/lead/owner, immutable `profiles.email`, counter protection, and grants.
+#3 must merge before MVP-11, MVP-29a, and INT-01a. Stories that depended on MVP-10 now depend on #3.
 
 ### MVP-11: Invitations data model and accept RPC
-Size M · p0 · area:platform · Depends on: MVP-10 (database-engineer)
+Size M · p0 · area:platform · Depends on: #3 · ADR 0013 (database-engineer)
 
 ## User story
 As a workspace admin, I want invitations stored safely and accepted atomically, so that only the invited person joins, with the role I chose.
 ## Acceptance criteria
 - [ ] AC1: Given an `workspace_invitations` table, When an invite is created, Then it stores workspace, normalized email, role, inviter, a hash of a random token (never the plain token), expiry (7 days, assumption), and status, with RLS so only owners/admins of that workspace can read or create invites.
 - [ ] AC2: Given I am an admin, When I invite with role owner, Then it is denied; only owners can invite owners (mirrors `members_insert`).
-- [ ] AC3: Given a valid token and a signed-in user whose verified email equals the invite email (case-insensitive), When `accept_invitation(token)` runs, Then a membership with the invite role is created and the invite is marked accepted in one transaction.
+- [ ] AC3: Given a valid token and a user in an interactive web session (checked inside the RPC) whose verified email equals the invite email (case-insensitive), When `accept_invitation(token)` runs, Then a membership with the invite role is created and the invite is marked accepted in one transaction.
 - [ ] AC4: Given a token that is expired, revoked, already accepted, or whose email does not match the caller, When accepted, Then it fails with a distinct error code and no membership is created.
 - [ ] AC5: Given the caller is already a member, When they accept, Then the invite is marked accepted and their existing role is unchanged.
 - [ ] AC6: Given a member or viewer, or a user from another workspace, When they select from invitations, Then they see zero rows.
-- [ ] AC7 (agent): Given an agent member or delegated credential calls `invitations.create`, When MVP-31 is present, Then a pending approval is created and no invitation exists until an owner/admin approves it.
+- [ ] AC7 (agent): Given a non-web credential calls `invitations.create`, When MVP-31b is not yet present, Then it is refused with `approval_unavailable`; When it is present, Then a pending approval is created and no invitation exists until an owner/admin approves it in a web session.
+- [ ] AC8: Given a non-web credential (agent, personal token, or OAuth grant) calls `accept_invitation`, When it runs, Then it is refused because acceptance requires an interactive web session.
 ## Tenancy & permissions
 Owners/admins manage invites for their workspace only. Invitees cannot see other invites. Accept RPC is `SECURITY DEFINER` with fixed `search_path` and validates everything itself.
 ## Agent/API surface
-Service ops `invitations.create`, `invitations.list`, `invitations.revoke` are agent-exposed with approval class `privilege`: an agent call creates a pending approval (MVP-31) that an owner/admin must approve; agents never approve. `invitations.accept` is human-only by nature (the invitee is a person; agents join via MVP-29).
+Service ops `invitations.create`, `invitations.list`, `invitations.revoke` are agent-exposed with approval class `privilege`: for every non-web credential they create a pending approval (or return `approval_unavailable` before MVP-31b). `invitations.accept` requires an interactive web session (the invitee is a person; agents join via MVP-29b).
 ## Out of scope
 Email sending and UI (MVP-12), domain-based auto-join, SCIM.
 ## Test notes
 Token brute force infeasible (≥128-bit); timing-safe hash compare; duplicate pending invite for same email (proposed: replace, extending expiry); invite for an email whose account is unconfirmed.
 
 ### MVP-12: Invite members and accept an invitation
-Size M · p0 · area:execution · Depends on: MVP-05, MVP-11, MVP-31
+Size M · p0 · area:execution · Depends on: MVP-05, MVP-11
 
 ## User story
 As a workspace admin, I want to invite teammates by email with a role and have them join through a link, so that my team can collaborate with the right permissions.
@@ -464,7 +521,7 @@ As a workspace admin, I want to invite teammates by email with a role and have t
 - [ ] AC4: Given an invitee signed in with a different email, When they open the link, Then they see "This invite is for a different email" and are not added.
 - [ ] AC5: Given I am an owner or admin, When I revoke a pending invite, Then its link stops working.
 - [ ] AC6: Given I am a member or viewer, When I open the members page, Then I cannot see pending invites or invite controls.
-- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `list_invitations` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `invite_member` by an agent results in a pending approval rather than an invitation.
+- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `list_invitations` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `invite_member` by a non-web credential results in a pending approval (or `approval_unavailable` before MVP-31b) rather than an invitation.
 ## Tenancy & permissions
 Owner/admin invite; only owners invite owners. Invite pages reveal only the workspace name to the holder of a valid token (assumption: acceptable).
 ## Agent/API surface
@@ -475,7 +532,7 @@ Bulk CSV import, invite reminders, domain auto-join.
 Expired link UX; link opened while signed in as a different user; accepted link reused; invite to an existing member.
 
 ### MVP-13: Member roster, role changes, removal, and leaving
-Size M · p1 · area:execution · Depends on: MVP-05, MVP-10, MVP-31
+Size M · p1 · area:execution · Depends on: MVP-05, #3
 
 ## User story
 As a workspace admin, I want to see members, change their roles, and remove them, and as a member I want to leave, so that access stays correct as teams change.
@@ -486,7 +543,7 @@ As a workspace admin, I want to see members, change their roles, and remove them
 - [ ] AC4: Given I am an owner, When I promote another member to owner, Then they become an owner (ownership transfer is "promote then demote self").
 - [ ] AC5: Given I am the last owner, When I try to leave or demote myself, Then I see "promote another owner first".
 - [ ] AC6: Given a member is removed, When they next request any page or API in that workspace, Then they get 404 and the workspace disappears from their switcher.
-- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `list_members` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `update_member_role`/`remove_member` by an agent result in a pending approval.
+- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `list_members` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `update_member_role`/`remove_member` by a non-web credential result in a pending approval (or `approval_unavailable` before MVP-31b).
 ## Tenancy & permissions
 Everyone sees the roster of their own workspace only. Owner/admin manage; only owners touch owner roles. Removed users lose all access immediately on the next request (RLS reads membership live).
 ## Agent/API surface
@@ -528,7 +585,7 @@ As an engineer, I want to change an issue's type, state, priority, assignee, est
 - [ ] AC2: Given the state picker, When it opens, Then it lists only this project's workflow states in order.
 - [ ] AC3: Given I move an issue to a completed or canceled state, When saved, Then `completed_at` is set; moving back to an open state clears it.
 - [ ] AC4: Given a due date earlier than the start date, or a negative estimate, When I save, Then I see a validation error and nothing changes.
-- [ ] AC5: Given an assignee who is not a workspace member (forged via direct call), When saved, Then it is refused.
+- [ ] AC5: Given an assignee who is not a workspace member, When saved through any path including direct PostgREST, Then the database refuses it (#3).
 - [ ] AC6: Given a save fails, When the error returns, Then the optimistic UI reverts and shows the error.
 - [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `update_issue` is called with input equivalent to the UI action, Then the result and database state match the UI path; and a read-only scope or a viewer-role principal gets `forbidden` and nothing changes.
 ## Tenancy & permissions
@@ -562,7 +619,7 @@ Type-hierarchy rules (e.g. only epics may parent stories); progress roll-up beyo
 Self-parent; deep chains; parent in a different project of same workspace (allowed per schema, assumption: keep).
 
 ### MVP-17: Edit project details
-Size S · p2 · area:execution · Depends on: MVP-06
+Size S · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-06
 
 ## User story
 As a product manager, I want to edit a project's name, description, lead, status, program, and dates, so that project metadata stays current.
@@ -605,7 +662,7 @@ Swimlanes, WIP limits, cross-project boards.
 Many rapid drags; two users reordering same column; empty columns; completed column with many cards (collapsed/paginated).
 
 ### MVP-19: Manage workspace labels
-Size S · p1 · area:execution · Depends on: MVP-05, MVP-31
+Size S · p1 · area:execution · Depends on: MVP-05
 
 ## User story
 As a product manager, I want to create, rename, recolor, and delete workspace labels, so that the team shares one vocabulary.
@@ -614,7 +671,7 @@ As a product manager, I want to create, rename, recolor, and delete workspace la
 - [ ] AC2: Given a duplicate name in this workspace, When I save, Then I see "label exists".
 - [ ] AC3: Given a label applied to issues, When I delete it after confirming, Then it is removed from those issues.
 - [ ] AC4: Given I am a viewer, When I open labels settings, Then it is read-only.
-- [ ] AC5 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `create_label` / `list_labels` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `delete_label` by an agent results in a pending approval.
+- [ ] AC5 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `create_label` / `list_labels` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `delete_label` by a non-web credential results in a pending approval (or `approval_unavailable` before MVP-31b).
 ## Tenancy & permissions
 Labels are per workspace; writers manage (current RLS). **Assumption to confirm:** members (not just admins) may delete labels, matching current RLS.
 ## Agent/API surface
@@ -685,7 +742,7 @@ Bulk move to cycle.
 Cycle deleted while assigned (issue keeps null via FK).
 
 ### MVP-23: Comments on issues
-Size M · p1 · area:execution · Depends on: MVP-10, MVP-14, INT-02
+Size M · p1 · area:execution · Depends on: #3, MVP-14, INT-02
 
 ## User story
 As a team member, I want to comment on issues and edit or delete my own comments, so that discussion lives with the work.
@@ -696,19 +753,19 @@ As a team member, I want to comment on issues and edit or delete my own comments
 - [ ] AC4: Given a comment with HTML/script, When rendered, Then nothing executes.
 - [ ] AC5: Given I am a viewer, When I view an issue, Then I can read comments but the composer is hidden and direct calls are refused.
 - [ ] AC6: Given an empty or >20,000 char body, When I submit, Then I see a validation error.
-- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `add_comment` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `delete_comment` by an agent results in a pending approval.
+- [ ] AC7 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `add_comment` is called with input equivalent to the UI action, Then the result and database state match the UI path; and `delete_comment` by a non-web credential results in a pending approval (or `approval_unavailable` before MVP-31b).
 - [ ] AC8 (agent): Given a comment created by an agent or via an agent client, When displayed, Then it shows the agent badge or "<name> via <client>" per INT-02.
 ## Tenancy & permissions
-Writers comment; authors edit their own; authors and owner/admin delete. Comments never move between issues or workspaces (MVP-10).
+Writers comment; authors edit their own; authors and owner/admin delete. Comments never move between issues or workspaces (#3).
 ## Agent/API surface
 Service ops `comments.list/create/update/delete`; MCP tools `list_comments`, `add_comment`, `edit_comment` (own), `delete_comment` (approval class `destructive` for agents).
 ## Out of scope
 Mentions, reactions, threads, attachments.
 ## Test notes
-Editing a comment after demotion to viewer (MVP-10 AC6); deleted author displays "Former member".
+Editing a comment after demotion to viewer (#3); deleted author displays "Former member".
 
 ### MVP-24: Complete activity history and issue timeline
-Size M · p1 · area:execution · Depends on: MVP-15, MVP-20, MVP-23, INT-02 (database-engineer for trigger change)
+Size M · p1 · area:execution · Depends on: MVP-15, MVP-20, MVP-23, INT-01a · ADR 0010 (database-engineer)
 
 ## User story
 As a team member, I want a timeline on each issue showing every field change and comment in order, so that I can trust and audit the record.
@@ -717,7 +774,8 @@ As a team member, I want a timeline on each issue showing every field change and
 - [ ] AC2: Given an issue, When I open it, Then the timeline interleaves activity and comments chronologically with actor and relative time.
 - [ ] AC3: Given a description change, When shown, Then the timeline says "updated the description" without dumping full text inline (expandable diff optional).
 - [ ] AC4: Given any user, When they try to insert, update, or delete activity rows directly, Then it is denied.
-- [ ] AC5: Given the activity rows added by this story, When written by an agent or via an agent client, Then they carry the attribution fields introduced by INT-02 (actor kind, agent, on-behalf-of, client).
+- [ ] AC6: Given any activity row for a reference field (state, assignee, parent, cycle, label), When written by the database trigger, Then it stores machine-readable `old_ref`/`new_ref` ids in addition to display values, so revert (MVP-34) can work.
+- [ ] AC5: Given the activity rows added by this story, When written by an agent or via an agent client, Then they carry the attribution columns filled from JWT claims by INT-01a (actor kind, actor, on-behalf-of, via, credential, approval).
 - [ ] AC6 (agent): Given an agent credential (delegated user token or agent member) with write scope, When MCP `get_issue_activity` is called with input equivalent to the UI action, Then the result and database state match the UI path; and activity from other workspaces is never returned.
 ## Tenancy & permissions
 Members of all roles read activity for their workspace; nobody writes directly. Activity rows inherit the issue's workspace.
@@ -729,7 +787,7 @@ Workspace-wide audit log (Phase 2), undo.
 Label add + remove in one save; changes made by a since-removed user; timeline with 500+ events (pagination).
 
 ### MVP-25: Filters on list and board
-Size M · p2 (first cut candidate) · area:execution · Depends on: MVP-18, MVP-20, MVP-22
+Size M · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-18, MVP-20, MVP-22
 
 ## User story
 As an engineer, I want to filter issues by state, assignee, priority, label, cycle, and type, so that I can focus on what matters now.
@@ -771,7 +829,7 @@ Searching comments, fuzzy/semantic search, cross-workspace search.
 Empty query; 1-char query; non-English text; key from another workspace's project with same key returns only own.
 
 ### MVP-27: Command palette
-Size M · p3 · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-07, MVP-26
+Size M · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-07, MVP-26
 
 ## User story
 As an engineer, I want a Cmd/Ctrl+K palette to jump to issues and projects and run actions, so that I rarely touch the mouse.
@@ -790,7 +848,7 @@ Custom user commands, recent-items ranking beyond simple recency.
 Palette while a modal is open; very fast typing (stale results discarded); no results state.
 
 ### MVP-28: Keyboard shortcuts and help overlay
-Size M · p3 · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-15, MVP-27
+Size M · **Deferred to Phase 1.5** · area:execution · Depends on: MVP-15, MVP-27
 
 ## User story
 As an engineer, I want single-key shortcuts for common actions and a `?` overlay listing them, so that I can work at keyboard speed.
@@ -809,99 +867,158 @@ Custom keybindings, Vim mode.
 ## Test notes
 Non-US keyboard layouts; shortcuts inside the command palette; IME composition.
 
-### MVP-29: Agent members: agents as workspace principals with roles
-Size M · p0 · area:platform · Depends on: MVP-05, MVP-10, INT-01 · Requires ADR (agent principal model; open question 6)
+### MVP-29a: Agent principals in the database (agents table, profiles.kind, guards)
+Size M · p0 · area:platform · Depends on: #3, INT-01a · ADR 0005 (database-engineer)
 
 ## User story
-As a workspace admin, I want to add agents (built-in or customer-connected) as members of my workspace with a role, so that they can be assigned work, appear in activity like people, and are governed by the same rules.
+As a workspace admin, I want the database itself to define what an agent principal is and what it may never do, so that agents are governed by RLS exactly like people, on every path.
 ## Acceptance criteria
-- [ ] AC1: Given I am an owner/admin, When I add an agent with a name, description, kind (built-in or custom), and role (member or viewer; open question 7), Then it appears in the roster with an agent badge and its role.
-- [ ] AC2: Given an agent member, When anyone opens an assignee picker, Then the agent is selectable, and issues assigned to it show the agent badge.
-- [ ] AC3: Given an agent principal, When it reads or writes, Then RLS evaluates its own membership and role exactly as for a person (the MVP-10 and core RLS suites re-run as an agent principal, including outsider and forged-id cases).
-- [ ] AC4: Given an agent member acting on behalf of a human, When it attempts an action the human could not perform (or the agent's role could not), Then it is refused (intersection rule; tests for viewer-human + member-agent and member-human + viewer-agent).
-- [ ] AC5: Given an agent principal, When it tries to add, remove, or change the role of any member (person or agent), Then the action becomes a pending approval (privilege class) and is never applied directly.
-- [ ] AC6: Given I remove an agent member, When it next calls, Then every credential for it is refused and its assigned issues remain assigned but show "Removed agent".
-- [ ] AC7 (agent): Given an agent credential, When MCP `list_members` is called, Then agents and people are both returned with `kind`; `add_agent_member` by an agent results in a pending approval.
+- [ ] AC1: Given the schema, When migrated, Then a `public.agents` table (agent user id, workspace, name, description, kind built-in/custom, created_by) exists with RLS, and `profiles.kind` distinguishes `person` from `agent`.
+- [ ] AC2: Given an agent principal, When it is added to a second workspace, or given the owner or admin role, Then the database refuses it (one workspace; member or viewer only).
+- [ ] AC3: Given an agent principal session, When it calls `create_workspace()`, Then it is refused.
+- [ ] AC4: Given an agent acting on behalf of a human (claims from INT-01a), When it writes, Then the claim-aware helpers allow only what **both** the agent's role and the human's role allow (tests: viewer-human + member-agent is denied; member-human + viewer-agent is denied; member + member is allowed).
+- [ ] AC5: Given the core RLS suite and the #3 suite, When re-run as an agent principal, Then every outsider, forged-id, and viewer case behaves exactly as for a person.
+- [ ] AC6: Given an agent principal, When it tries to insert, update, or delete `workspace_members` rows, Then it is refused (membership changes for agents happen only through MVP-29b).
 ## Tenancy & permissions
-Agents belong to exactly one workspace. Owners/admins add and remove agents. An agent is never owner or admin in Phase 1 (proposed). Other tenants never see the agent or its activity.
+An agent belongs to exactly one workspace and is never owner or admin. Other tenants never see agents or their rows.
 ## Agent/API surface
-Service ops `agents.add`, `agents.list`, `agents.update`, `agents.remove`; MCP `list_members`, `add_agent_member` (privilege class).
+Database foundation that every agent path inherits. Agent-facing ops arrive in MVP-29b/MVP-30.
 ## Out of scope
-Agent credentials (MVP-30), autonomy (MVP-33), custom agent runtimes hosted by pm-hub.
+Creating the auth user (MVP-29b); credentials (MVP-30).
 ## Test notes
-Agent with the same display name as a person; agent assigned then demoted to viewer; agent removed during an in-flight call.
+Agent whose delegating human is removed mid-session; agent profile email is null; agent appearing in `profiles_select` for co-members only.
+
+### MVP-29b: Add agent members: Auth Admin module, roster, assignee badges
+Size M · p0 · area:platform · Depends on: MVP-29a, MVP-05 · ADR 0013 (approved narrow service-role exception)
+
+## User story
+As a workspace admin, I want to add an agent as a member with a role, and see it in the roster and assignee pickers, so that it can be assigned work and appear in activity like a person.
+## Acceptance criteria
+- [ ] AC1: Given I am an owner/admin in an interactive web session, When I add an agent (name, description, kind, role member or viewer), Then a password-less `auth.users` row is created **only** through the single allow-listed Auth Admin module, plus `agents` and membership rows, in one flow; a failure leaves no partial rows.
+- [ ] AC2: Given the roster, When anyone opens it, Then agents appear with an agent badge, role, and creator.
+- [ ] AC3: Given an assignee picker, When opened, Then agent members are selectable and assigned issues show the badge.
+- [ ] AC4: Given I remove an agent, When it next calls with any credential, Then it is refused; its assigned issues remain assigned and show "Removed agent".
+- [ ] AC5: Given the codebase, When lint runs, Then any service-role use outside the Auth Admin module fails the build.
+- [ ] AC6 (agent): Given an agent credential, When MCP `list_members` is called, Then people and agents are returned with `kind`; `add_agent_member` by a non-web credential results in a pending approval (or `approval_unavailable` before MVP-31b).
+## Tenancy & permissions
+Owners/admins add and remove agents. The Auth Admin module creates users only; it never reads or writes tenant data.
+## Agent/API surface
+Service ops `agents.add` (privilege class), `agents.list`, `agents.update`, `agents.remove` (privilege class); MCP `list_members`, `add_agent_member`.
+## Out of scope
+Credentials (MVP-30); autonomy (MVP-33).
+## Test notes
+Agent with the same display name as a person; Auth Admin call succeeds but membership insert fails (cleanup); removal during an in-flight call.
 
 ### MVP-30: Agent member credentials
-Size M · p0 · area:agents · Depends on: MVP-29, INT-06
+Size M · p0 · area:agents · Depends on: MVP-29b, INT-06a · ADR 0005
 
 ## User story
-As a workspace admin, I want to issue, rotate, and revoke credentials for a customer-connected agent member, so that the agent authenticates as itself (not as a person) on the MCP endpoint.
+As a workspace admin, I want to issue, rotate, and revoke credentials for a customer-connected agent member, so that the agent authenticates as itself on the MCP endpoint.
 ## Acceptance criteria
-- [ ] AC1: Given an agent member, When an owner/admin creates a credential with name, scopes (read / read+write, capped by the agent's role), and expiry, Then the secret is shown once and stored only as a hash.
-- [ ] AC2: Given the credential, When used on the MCP endpoint, Then calls run as the agent principal (actor = agent) in its workspace only.
-- [ ] AC3: Given an agent call that names a human it acts for (`on_behalf_of`), When that human is a member, Then attribution records them and the intersection rule (MVP-29 AC4) applies; When not a member, Then the call is refused.
-- [ ] AC4: Given I rotate the credential, When the old secret is used after the grace period (default 0, assumption), Then it is refused.
-- [ ] AC5: Given the credential list, When viewed by owner/admin, Then they see name, scopes, created, last used, expiry; never the secret.
-- [ ] AC6 (agent): Given an agent credential, When it calls `create_issue`, Then activity shows the agent as actor; an agent credential can never create, rotate, or revoke credentials.
+- [ ] AC1: Given I am an owner/admin in an interactive web session (checked in the RPC), When I create a credential with name, scope (read / read+write, capped by the agent's role), and expiry, Then an opaque secret of at least 256 bits is shown once and only its hash is stored.
+- [ ] AC2: Given the secret, When presented to the MCP endpoint, Then `resolve_credential(secret)` (SECURITY DEFINER, no service role) resolves it and the server mints a short-lived JWT with principal = the agent, its workspace pin, scope, via, and credential id; that JWT never leaves the server.
+- [ ] AC3: Given a call naming `on_behalf_of` a human, When that human is a member, Then the claim carries them and the role ∩ role rule applies; When not a member, Then the call is refused.
+- [ ] AC4: Given I rotate or revoke the credential, When the old secret is used, Then it is refused.
+- [ ] AC5: Given any credential (agent, personal token, or OAuth grant), When it tries to create, rotate, or revoke credentials, Then it is refused (web session required).
+- [ ] AC6 (agent): Given an agent credential, When it calls `create_issue`, Then activity shows the agent as actor with the credential id.
 ## Tenancy & permissions
 Owners/admins manage agent credentials. Credentials are pinned to the agent's workspace.
 ## Agent/API surface
-The credential is the agent's access to every MCP tool. Credential management is human-only by design (a credential must not mint credentials).
+The credential is the agent's access to every MCP tool. Managing credentials requires a web session by design.
 ## Out of scope
-OAuth client-credentials flow for agents (later); per-tool scopes.
+OAuth client-credentials flow for agents; per-tool scopes.
 ## Test notes
-Expired credential; agent removed; `on_behalf_of` pointing to a user in another workspace.
+Expired credential; agent removed; `on_behalf_of` pointing to a user in another workspace; timing-safe comparison.
 
-### MVP-31: Approvals model: proposals, approve, reject, execute
-Size L · p0 · area:agents · Depends on: MVP-03, INT-02, MVP-29 · Requires ADR (execution model)
+### MVP-31a: Approvals table, state machine, and `decide_approval` with web-session check
+Size M · p0 · area:agents · Depends on: MVP-03, INT-01a · ADR 0009 (database-engineer)
 
 ## User story
-As a workspace admin, I want agent actions that are bulk, destructive, privilege-changing, or not yet trusted to wait for a human approval, so that humans stay in control while agents do the work.
+As a workspace admin, I want approvals stored with a strict lifecycle that only a human in the web app can decide, so that no credential can approve its own actions.
 ## Acceptance criteria
-- [ ] AC1: Given an agent calls a mutating op whose approval class is `bulk`, `destructive`, or `privilege` (or whose autonomy policy requires approval, MVP-33), When called, Then nothing changes and a pending approval is stored with op name, validated input, a human-readable preview (before → after), requesting agent, on-behalf-of human, payload hash, and expiry; the tool returns `approval_required` with the approval id and URL.
-- [ ] AC2: Given a pending approval, When an eligible human approves (open question 10), Then the op executes once, as the requesting agent principal, with input matching the stored hash, re-validated and re-authorized at execution time; activity records actor, on-behalf-of, and approver.
-- [ ] AC3: Given any agent credential, When it tries to approve or reject any approval (including its own), Then it is refused.
-- [ ] AC4: Given a human rejects, or the approval expires (default 72 h, open question 11), When the agent checks status, Then it sees `rejected` or `expired` with the reason, and nothing changed.
-- [ ] AC5: Given the target changed or the approver lacks permission at execution, When approved, Then execution fails safely with a clear error and the approval is marked `failed`.
-- [ ] AC6: Given approvals in another workspace, When any principal queries, Then none are visible.
-- [ ] AC7 (agent): Given an agent credential, When it calls MCP `get_approval(id)` or `list_my_approvals`, Then it sees only approvals it requested, with status.
+- [ ] AC1: Given the schema, When migrated, Then an approvals table exists with workspace, op name, canonical input, input hash, preview, requesting principal, on-behalf-of, credential, status (`suggested`, `pending`, `approved`, `rejected`, `expired`, `executing`, `executed`, `failed`), decider, reason, timestamps, and expiry, with RLS.
+- [ ] AC2: Given `decide_approval(id, decision, reason)`, When called from an interactive web session by an eligible human, Then the status moves `pending → approved/rejected` (or `suggested → applied/dismissed`); any other transition is refused.
+- [ ] AC3: Given any non-web credential (agent, personal token, or OAuth grant, including Claude acting as the user), When it calls `decide_approval`, Then it is refused inside the RPC.
+- [ ] AC4: Given an approval past its expiry (default 72 h), When read or decided, Then it is `expired` and cannot be approved.
+- [ ] AC5: Given approvals of another workspace, When any principal queries, Then none are visible.
+- [ ] AC6 (agent): Given an agent credential, When it calls MCP `get_approval(id)` or `list_my_approvals`, Then it sees only approvals it requested.
 ## Tenancy & permissions
-Approvals belong to one workspace. Agents create and read their own; humans with the needed permission decide.
+Approvals belong to one workspace; requesters read their own; eligible humans (open question 6) decide.
 ## Agent/API surface
-Automatic on any gated op; MCP `get_approval`, `list_my_approvals`. Deciding is human-only by design.
+`get_approval`, `list_my_approvals`. Deciding requires a web session.
 ## Out of scope
-Inbox UI (MVP-32), multi-step or multi-approver workflows.
+The gate (MVP-31b) and execution (MVP-31c).
 ## Test notes
-Double approval (idempotent); approval of a bulk op where some targets were deleted (all-or-nothing, proposed); clock skew on expiry.
+Concurrent decisions (exactly one wins); clock skew at expiry; forged status update via PostgREST denied.
+
+### MVP-31b: Registry approval gate: canonical input, hash, preview, `approval_required`
+Size M · p0 · area:agents · Depends on: MVP-31a
+
+## User story
+As a workspace admin, I want every gated operation from a non-web credential to stop and become an approval with a clear preview, so that agents can propose risky changes but not make them alone.
+## Acceptance criteria
+- [ ] AC1: Given a non-web credential calls an op of class `bulk`, `destructive`, or `privilege`, When the registry runs it, Then nothing changes and a `pending` approval is stored with canonicalized input, its hash, and a human-readable preview (before → after); the tool returns `approval_required` with id and URL.
+- [ ] AC2: Given a web session calls the same op, When run, Then it executes directly (the human is acting).
+- [ ] AC3: Given two semantically identical inputs with different key order or whitespace, When canonicalized, Then they hash the same.
+- [ ] AC4: Given an op whose autonomy policy is "suggest only" or "act with approval" (MVP-33), When called, Then the gate stores a `suggested` or `pending` row respectively.
+- [ ] AC5: Given the previous `approval_unavailable` behavior, When this story ships, Then those call sites switch to creating approvals (regression test per gated op).
+## Tenancy & permissions
+The preview is computed under the requester's RLS, so it never reveals data the requester cannot read.
+## Agent/API surface
+Automatic for every gated MCP tool.
+## Out of scope
+Executing approved actions (MVP-31c).
+## Test notes
+Bulk preview of 50 items; preview for an item that the requester can read but the approver cannot (approver sees what they can).
+
+### MVP-31c: Approval executor: re-validate, re-authorize, version checks, exactly-once
+Size M · p0 · area:agents · Depends on: MVP-31b
+
+## User story
+As an approver, I want an approved action to run exactly as I saw it, once, and only if it is still allowed, so that approval cannot be abused.
+## Acceptance criteria
+- [ ] AC1: Given an `approved` approval, When executed, Then the op runs once as the requesting principal, with a minted JWT carrying the approval id; activity records actor, on-behalf-of, and approver.
+- [ ] AC2: Given the stored input, When executed, Then its hash is re-checked and the input re-validated; any mismatch marks the approval `failed`.
+- [ ] AC3: Given the requester or the delegating human lost permission, or a target changed since the preview (version check on `updated_at`), When executed, Then it fails safely with a clear reason and nothing changes (all-or-nothing for bulk).
+- [ ] AC4: Given a retry or concurrent execution, When run, Then the op executes at most once (`executing` lock, idempotency).
+- [ ] AC5 (agent): Given the requester polls `get_approval`, When execution completes, Then it sees `executed` with the result, or `failed` with the reason.
+## Tenancy & permissions
+Execution runs under the requester's principal; it can never exceed what the requester could do at execution time.
+## Agent/API surface
+Results via `get_approval`.
+## Out of scope
+Multi-approver workflows; "Revert all" (Phase 2).
+## Test notes
+Requester removed between approval and execution; target deleted; crash mid-execution (resume or fail, never double-apply).
 
 ### MVP-32: Approvals inbox
-Size M · p0 · area:agents · Depends on: MVP-31
+Size M · p0 · area:agents · Depends on: MVP-31c
 
 ## User story
 As a human who supervises agents, I want an inbox of pending approvals with clear previews, so that I can approve or reject quickly.
 ## Acceptance criteria
 - [ ] AC1: Given pending approvals I am eligible to decide, When I open the inbox, Then I see each with agent, on-behalf-of, action summary, preview diff, requested time, and expiry, newest first, with a count badge in the shell.
-- [ ] AC2: Given an approval, When I approve or reject (with optional reason), Then the status updates and the result (or error) is shown.
+- [ ] AC2: Given an approval, When I approve or reject (with optional reason) in an interactive web session, Then `decide_approval` (MVP-31a) records the decision and the result (or error) is shown.
 - [ ] AC3: Given a bulk approval, When opened, Then I see every affected item and can approve all or reject; partial approval is out of scope.
 - [ ] AC4: Given I am a viewer, When I open the inbox, Then I see approvals for actions I requested on behalf of (read-only) but cannot decide.
 - [ ] AC5: Given the median decision time, When measured, Then it is recorded per workspace (approval turnaround metric).
 ## Tenancy & permissions
 Inbox shows only this workspace's approvals the user may see.
 ## Agent/API surface
-Agents read status via MVP-31 tools. Deciding is human-only by design (UI and human-session API only); this is the justified exception to agent parity.
+Agents read status via the MVP-31a tools (`get_approval`, `list_my_approvals`). Deciding requires an interactive web session, checked in the RPC, so no credential (agent, personal token, or OAuth grant) can decide. This is the justified exception to agent parity.
 ## Out of scope
 Email or Slack approval notifications (Release 2 via chat core).
 ## Test notes
 Approval decided in two tabs at once; expired item in the list; very large bulk preview (paginate).
 
 ### MVP-33: Autonomy policies per agent and action
-Size M · p1 · area:agents · Depends on: MVP-31
+Size M · p1 · area:agents · Depends on: MVP-31c, MVP-29b · ADR 0009
 
 ## User story
 As a workspace admin, I want to set each agent's autonomy per action (suggest only, act with approval, act autonomously within limits), so that I can grow trust gradually.
 ## Acceptance criteria
 - [ ] AC1: Given an agent member, When I open its settings, Then I can set a level per action group (create issues, update fields, comment, labels, cycles) with defaults: built-in agents "suggest only", custom agents "act with approval".
-- [ ] AC2: Given "suggest only", When the agent calls a mutating op, Then a suggestion is stored on the target (visible to humans) and nothing changes.
+- [ ] AC2: Given "suggest only", When the agent calls a mutating op, Then a row is stored in the approvals table with status `suggested` (visible on the target and in the inbox), and nothing changes until a human applies it.
 - [ ] AC3: Given "act autonomously within limits" with a limit (e.g. 50 actions/day), When the limit is reached, Then further actions fall back to "act with approval".
 - [ ] AC4: Given any setting, When an op has class `bulk`, `destructive`, or `privilege`, Then approval is still required.
 - [ ] AC5: Given policy changes, When saved, Then they are recorded in activity/audit with the admin who changed them.
@@ -914,15 +1031,15 @@ Per-project policies; time-of-day rules.
 ## Test notes
 Policy changed while an action is in flight (evaluate at call time); limit counter reset at day boundary (timezone).
 
-### MVP-34: Revert agent actions
-Size M · p1 · area:agents · Depends on: INT-02, MVP-24
+### MVP-34: Revert agent field changes
+Size M · p1 · area:agents · Depends on: MVP-24, INT-02 · ADR 0010
 
 ## User story
 As a team member, I want to revert a change an agent made, so that agent mistakes are cheap to undo.
 ## Acceptance criteria
-- [ ] AC1: Given an activity entry for a field change made by an agent (or via an agent client), When a writer clicks "Revert", Then the field returns to its previous value and a new activity entry records the revert and who did it.
+- [ ] AC1: Given an activity entry for a field change made by an agent (or via an agent client), When a writer clicks "Revert", Then the field returns to its previous value using the activity row's `old_ref` (MVP-24) and a new activity entry records the revert and who did it.
 - [ ] AC2: Given a later change to the same field by anyone, When revert is attempted, Then it is blocked with "changed since" and shows the current value.
-- [ ] AC3: Given an approved bulk action, When "Revert all" is used, Then every still-revertible change in that action group is reverted and the rest are listed as skipped.
+- [ ] AC3 (**deferred to Phase 2**): Given an approved bulk action, When "Revert all" is used, Then every still-revertible change in that action group is reverted and the rest are listed as skipped.
 - [ ] AC4: Given an agent-created issue or comment, When reverted, Then it is moved to Canceled (issue) or deleted (comment) per policy (proposed; issue deletion is out of scope).
 - [ ] AC5 (agent): Given an agent credential, When it calls MCP `revert_action(activity_id)`, Then the revert is approval class `destructive` and goes to the approvals inbox.
 ## Tenancy & permissions
@@ -934,54 +1051,95 @@ Reverting human actions (proposed later), reverting label deletions.
 ## Test notes
 Revert of a state change that set `completed_at`; revert of an assignee who was since removed.
 
-### MVP-35: Domain events outbox
-Size M · p1 · area:platform · Depends on: MVP-03 · Requires ADR (async mechanism)
+### MVP-35a: Domain events outbox written by triggers
+Size M · p1 · area:platform · Depends on: #3, MVP-07 · ADR 0011 (database-engineer)
 
 ## User story
-As an agent (and as any integration), I want reliable, workspace-scoped domain events, so that I can react to changes without polling.
+As an agent (and as any integration), I want workspace-scoped domain events recorded by the database for every change, so that I can react to changes made through any path, including PostgREST.
 ## Acceptance criteria
-- [ ] AC1: Given issue created, updated (with changed fields), state changed, assigned, commented, mentioned (MVP-37), and cycle ending (scheduled check), When committed, Then an event with `workspace_id`, type, subject, actor, on-behalf-of, and causation chain id is written in the same transaction.
-- [ ] AC2: Given consumers, When they read events, Then each sees only events of the workspace it is bound to (test across two tenants).
-- [ ] AC3: Given delivery, When a consumer fails, Then it retries with backoff and each event is processed at most once per consumer (idempotency key).
-- [ ] AC4: Given event retention, When events are older than the retention window (proposed 30 days), Then they are purged.
+- [ ] AC1: Given issue created, updated (changed fields), state changed, assigned, commented, or mentioned (MVP-37), When committed through any path, Then a database trigger writes an outbox event with `workspace_id`, type, subject, actor, on-behalf-of, via, and causation chain id in the same transaction.
+- [ ] AC2: Given a rolled-back transaction, When it aborts, Then no event exists.
+- [ ] AC3: Given events, When read by members or agents, Then RLS limits them to their workspace (two-tenant test).
+- [ ] AC4: Given retention (proposed 30 days), When exceeded, Then events are purged.
+- [ ] AC5 (agent): Given an agent credential with read scope, When it calls MCP `list_events(since, types)`, Then it receives its workspace's events in order with a cursor (customer agents poll in the MVP).
 ## Tenancy & permissions
-Events are tenant data; same RLS model. The worker's privilege is defined by ADR and never used to execute user or agent actions.
+Events are tenant data with standard RLS; nobody writes them directly.
 ## Agent/API surface
-MCP `list_events(since, types)` lets agents poll their workspace's events (read scope); push delivery to agents is via MVP-36.
+MCP `list_events`. Push webhooks to customer agents are Phase 2.
 ## Out of scope
-Customer webhooks (Phase 2); chat delivery (`integrations.md` INT-24 is a consumer).
+Dispatching (MVP-35b).
 ## Test notes
-Rollback leaves no event; 1,000-event burst; event for a since-deleted issue.
+1,000-row bulk change (event volume); events caused by approval execution carry the approval id.
 
-### MVP-36: Agent triggers on events and schedules
-Size M · p1 · area:agents · Depends on: MVP-33, MVP-35, AI-03
+### MVP-35b: Event dispatcher, delivery/retry, scheduled events
+Size M · p1 · area:platform · Depends on: MVP-35a · ADR 0011
 
 ## User story
-As a workspace admin, I want agent members to run when events happen (e.g. bug created, cycle ending) or on a schedule, so that agents work by default without someone remembering to ask.
+As the platform, I want a dispatcher that delivers outbox events to internal consumers with retries, and emits scheduled events like "cycle ending", so that agents and integrations react reliably.
 ## Acceptance criteria
-- [ ] AC1: Given an agent member, When an admin adds a trigger (event type + optional filter such as project or issue type, or a schedule), Then matching events invoke the agent with the event payload.
-- [ ] AC2: Given a run, When the agent acts, Then its autonomy policy applies and attribution records the trigger as cause.
-- [ ] AC3: Given a chain where an agent's action triggers another agent, When depth exceeds 3 (proposed), Then the chain stops and is logged (loop guard).
-- [ ] AC4: Given the workspace's usage limit or the agent's rate limit is reached, When an event matches, Then the run is skipped and recorded as skipped.
-- [ ] AC5: Given a trigger from another workspace's events, When configured or fired, Then it is impossible (triggers bind to the agent's workspace).
-- [ ] AC6 (agent): Given an agent credential, When it calls MCP `list_my_triggers`, Then it sees its triggers; creating triggers is privilege class (approval).
+- [ ] AC1: Given pending events, When the dispatcher runs (woken by pg_cron + pg_net or Vercel Cron per ADR 0011), Then it hands each event to registered consumers and records a delivery row per consumer.
+- [ ] AC2: Given a consumer failure, When retried, Then backoff applies and each event is processed at most once per consumer (idempotency key).
+- [ ] AC3: Given the dispatcher's database access, When reviewed, Then it uses a dedicated low-privilege role that can read the outbox and write delivery rows only, never tenant tables and never the service role.
+- [ ] AC4: Given a cycle whose end date is within the configured window, When the scheduler runs, Then exactly one `cycle_ending` event is emitted per cycle.
+- [ ] AC5: Given a consumer bound to workspace W, When dispatching, Then it never receives events of another workspace.
 ## Tenancy & permissions
-Owners/admins manage triggers. Runs execute as the agent principal.
+Delivery rows inherit the event's workspace.
 ## Agent/API surface
-Built-in agents run server-side; customer agents receive trigger deliveries on a registered callback (open question for architect: push to customer endpoint vs MCP polling via `list_events`).
+Feeds agent triggers (MVP-36a) and chat delivery (INT-24); agents observe outcomes via `list_events`.
 ## Out of scope
-User-defined custom agent logic hosted by pm-hub (Phase 5).
+Customer webhooks (Phase 2).
 ## Test notes
-Schedule missed during downtime (run once on recovery, proposed); trigger on an event caused by the same agent (skip).
+Dispatcher crash mid-batch; clock jump; scheduler missed during downtime (catch up once).
+
+### MVP-36a: Agent trigger configuration, matching, loop guard, limits
+Size M · p1 · area:agents · Depends on: MVP-33, MVP-35b, AI-03
+
+## User story
+As a workspace admin, I want to configure which events and schedules wake each agent, with loop and usage guards, so that agents work by default without running away.
+## Acceptance criteria
+- [ ] AC1: Given an owner/admin in a web session, When they add a trigger (event type + optional filter on project or issue type, or a schedule) to an agent member, Then matching events create agent runs.
+- [ ] AC2: Given a chain where an agent's action triggers another agent, When causation depth exceeds 3 (proposed), Then no run is created and the skip is logged.
+- [ ] AC3: Given an event caused by the same agent, When matched, Then it is skipped.
+- [ ] AC4: Given the workspace usage limit or the agent's rate limit is reached, When matched, Then the run is recorded as skipped.
+- [ ] AC5: Given triggers, When queried by another workspace, Then none are visible; a trigger can only match its own workspace's events.
+- [ ] AC6 (agent): Given an agent credential, When it calls MCP `list_my_triggers`, Then it sees its triggers; creating triggers from a non-web credential is privilege class (approval).
+## Tenancy & permissions
+Owners/admins manage triggers.
+## Agent/API surface
+`list_my_triggers`; runs execute in MVP-36b.
+## Out of scope
+Running the agent (MVP-36b); custom agent logic hosted by pm-hub.
+## Test notes
+Burst of 100 matching events; trigger deleted while runs are queued.
+
+### MVP-36b: Agent run executor under the agent principal
+Size M · p1 · area:agents · Depends on: MVP-36a, AI-01
+
+## User story
+As a workspace admin, I want built-in agents' triggered runs executed server-side as the agent principal, reusing the assistant runtime, so that event-driven work is attributed, limited, and governed by autonomy policies.
+## Acceptance criteria
+- [ ] AC1: Given a queued run for a built-in agent, When executed, Then it uses the AI-01 runtime with a minted JWT for the agent principal (cause = trigger and event id) and only the tools its role and scope allow.
+- [ ] AC2: Given the agent's autonomy policy, When the run calls a mutating op, Then the registry gate applies (suggested, pending, or direct within limits).
+- [ ] AC3: Given a run failure or timeout, When it occurs, Then it is retried at most once and recorded with the error.
+- [ ] AC4: Given a run, When complete, Then tokens and outcome are metered against the workspace (AI-03).
+- [ ] AC5 (agent): Given a customer-connected agent, When its trigger matches, Then no server-side run happens; the event is available via `list_events` (push is Phase 2).
+## Tenancy & permissions
+Runs see only their workspace; never the service role.
+## Agent/API surface
+Runs are themselves agent actions through the registry.
+## Out of scope
+Push delivery to customer agents.
+## Test notes
+Run whose agent was removed or disabled; run output containing injection text (INT-10 fixtures).
 
 ### MVP-37: Mentions of people and agents
-Size M · p1 · area:execution · Depends on: MVP-23, MVP-29, MVP-35
+Size M · p1 · area:execution · Depends on: MVP-23, MVP-29b, MVP-35a
 
 ## User story
 As a team member, I want to @mention people and agents in comments and descriptions, so that I can pull them in; mentioning an agent asks it to act.
 ## Acceptance criteria
 - [ ] AC1: Given I type `@` in a comment or description, When suggestions appear, Then they list only this workspace's people and agents (badged).
-- [ ] AC2: Given I mention someone, When saved, Then a `mentioned` event is emitted (MVP-35) with the mentioned principal.
+- [ ] AC2: Given I mention someone, When saved, Then a `mentioned` event is emitted (MVP-35a) with the mentioned principal.
 - [ ] AC3: Given I mention an agent with a request, When saved, Then the agent is invoked (if it has a mention trigger) and acts within its autonomy policy, replying in the thread or creating a suggestion.
 - [ ] AC4: Given a mention of a principal from another workspace (typed or forged id), When saved, Then it renders as plain text and no event is emitted.
 - [ ] AC5 (agent): Given an agent credential, When it posts `add_comment` with a mention, Then the same event is emitted.
@@ -992,7 +1150,7 @@ Mentions in `add_comment`/`update_issue` bodies; `get_issue` returns mentions as
 ## Out of scope
 Notification inbox UI (Slack DMs in Release 2).
 ## Test notes
-Mention of a removed member; mention inside a code block (ignored); mention loops between agents (MVP-36 loop guard).
+Mention of a removed member; mention inside a code block (ignored); mention loops between agents (MVP-36a loop guard).
 
 ### MVP-38: Structured issue templates per type
 Size M · p1 · area:execution · Depends on: MVP-14
