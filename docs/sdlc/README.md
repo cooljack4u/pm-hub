@@ -73,7 +73,7 @@ of scope, test notes, size ≤ 2 days, dependencies identified.
 | Committed migrations are immutable | `.claude/hooks/guard-files.sh` |
 | Agents never write `.env*` (except `.env.example`) | `guard-files.sh` + settings deny |
 | Lint, types, unit, RLS, build green before merge | `.github/workflows/ci.yml` |
-| Independent AI review on every PR | `.github/workflows/claude-review.yml` |
+| Independent AI review when a PR opens (re-run with `@claude review`) | `.github/workflows/claude-review.yml` |
 
 ## Escalate to a human immediately when
 ACs are ambiguous; the change touches RLS/auth/billing/AI permissions beyond the
@@ -85,3 +85,18 @@ Agent definitions, skills, and hooks are versioned with the code. When an agent
 repeatedly over- or under-invests effort, or a gate catches the same class of
 bug twice, change the agent file or add a hook or test. Record the change in the
 PR description under "Process change".
+
+## Enabling Claude in GitHub Actions
+`.github/workflows/claude-review.yml` reviews a PR once, when it is opened or marked ready
+(not on every push; comment `@claude review` for a re-review), and
+`.github/workflows/claude.yml` answers `@claude` mentions from owners and collaborators.
+Both need ONE repository secret (Settings → Secrets and variables → Actions):
+
+| Secret | Billing | How to get it |
+|---|---|---|
+| `CLAUDE_CODE_OAUTH_TOKEN` | Your Claude Pro/Max plan | Run `claude setup-token` locally and copy the token |
+| `ANTHROPIC_API_KEY` | API usage | console.anthropic.com → API keys |
+
+The Claude GitHub App (https://github.com/apps/claude) must also be installed on the repo
+(`/install-github-app` in a local Claude Code session does both steps). With no secret set,
+the jobs pass with a "Claude skipped" notice rather than failing.
