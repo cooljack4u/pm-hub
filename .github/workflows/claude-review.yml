@@ -1,7 +1,9 @@
 name: Claude PR review
 
 # Independent AI review of every PR, separate from the agents that wrote it.
-# Requires the ANTHROPIC_API_KEY repository secret (or run /install-github-app in Claude Code).
+# Auth: set ONE repository secret, CLAUDE_CODE_OAUTH_TOKEN (Claude subscription,
+# from `claude setup-token`) or ANTHROPIC_API_KEY (API billing). Without either,
+# the job skips with a notice instead of failing. See docs/sdlc/README.md.
 
 on:
   pull_request:
@@ -17,12 +19,19 @@ jobs:
   review:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
+    env:
+      HAS_CLAUDE_AUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' || secrets.ANTHROPIC_API_KEY != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - if: env.HAS_CLAUDE_AUTH != 'true'
+        run: echo "::notice title=Claude skipped::No CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY secret is set. See docs/sdlc/README.md."
+      - if: env.HAS_CLAUDE_AUTH == 'true'
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: anthropics/claude-code-action@v1
+      - if: env.HAS_CLAUDE_AUTH == 'true'
+        uses: anthropics/claude-code-action@v1
         with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: |
             Review PR #${{ github.event.pull_request.number }} in ${{ github.repository }}.

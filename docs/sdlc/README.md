@@ -85,3 +85,17 @@ Agent definitions, skills, and hooks are versioned with the code. When an agent
 repeatedly over- or under-invests effort, or a gate catches the same class of
 bug twice, change the agent file or add a hook or test. Record the change in the
 PR description under "Process change".
+
+## Enabling Claude in GitHub Actions
+`.github/workflows/claude-review.yml` reviews every non-draft PR, and
+`.github/workflows/claude.yml` answers `@claude` mentions from owners and collaborators.
+Both need ONE repository secret (Settings → Secrets and variables → Actions):
+
+| Secret | Billing | How to get it |
+|---|---|---|
+| `CLAUDE_CODE_OAUTH_TOKEN` | Your Claude Pro/Max plan | Run `claude setup-token` locally and copy the token |
+| `ANTHROPIC_API_KEY` | API usage | console.anthropic.com → API keys |
+
+The Claude GitHub App (https://github.com/apps/claude) must also be installed on the repo
+(`/install-github-app` in a local Claude Code session does both steps). With no secret set,
+the jobs pass with a "Claude skipped" notice rather than failing.
