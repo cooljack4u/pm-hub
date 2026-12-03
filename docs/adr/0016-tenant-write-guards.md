@@ -174,3 +174,6 @@ they are recorded here.
 - M3: `check_person_columns` skip logic inside future SECURITY DEFINER RPCs. Target: first story adding a definer RPC that writes person columns.
 - L2: error-code oracles (e.g. 23503 vs 42501) in definer triggers on INSERT. Target: separate error-code review story.
 - `created_at` is forgeable by clients on insert. Target: the audit/timestamps hardening story.
+- Hosted-Supabase smoke test BEFORE the first production migration: on a `supabase start` stack, verify a storage upload under a policy, the auth signup trigger/hook, a realtime subscription, and installing an extension. Reason: the global `alter default privileges ... revoke execute on functions from public` (20261202000200), `revoke create on schema public` (20261202000400), and the `search_path` loop over SECURITY DEFINER functions are unverified against hosted Supabase roles. Target: the release story for the first production migration (human-run).
+- Catalog test: no function in `public` is executable by PUBLIC, `anon`, or `authenticated` except an explicit allow-list. Target: next database story.
+- Optional: `scripts/test-db.sh` guard should refuse a netloc containing more than one unencoded `@` (the Python parser and libpq disagree on the host; not exploitable, because libpq then fails DNS).
