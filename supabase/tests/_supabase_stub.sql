@@ -16,9 +16,21 @@ create table auth.users (
   created_at timestamptz not null default now()
 );
 
--- Same contract as Supabase: the JWT "sub" claim of the current request.
+-- Same contract as Supabase: the JWT "sub" claim of the current request. Reads
+-- the legacy per-claim GUC first, then the JSON claims GUC (PostgREST >= 9).
 create function auth.uid() returns uuid language sql stable as $$
-  select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  select coalesce(
+    nullif(current_setting('request.jwt.claim.sub', true), ''),
+    nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+  )::uuid
+$$;
+
+-- Same contract as Supabase: the full JWT claims of the current request.
+create function auth.jwt() returns jsonb language sql stable as $$
+  select coalesce(
+    nullif(current_setting('request.jwt.claim', true), ''),
+    nullif(current_setting('request.jwt.claims', true), '')
+  )::jsonb
 $$;
 
 grant usage on schema public to anon, authenticated, service_role;

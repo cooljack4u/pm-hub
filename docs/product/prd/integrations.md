@@ -1,0 +1,1012 @@
+# PRD: Integrations: Claude connector (MCP) and chat integrations (Slack first)
+
+- Status: Revised after architect feasibility review (FEASIBLE WITH CHANGES), 2026-12-02. **Part A is in the Phase 1 MVP**: agent access (personal tokens and MCP) in M1, and the Claude.ai OAuth connector in M2. Part B (chat core + Slack) is Release 2.
+- Owner: product-manager
+- Date: 2026-12-02
+- Vision pillars: 4 (Agent-native), 5 (Enterprise multi-tenancy)
+- Depends on: `execution-mvp.md` (service layer MVP-03, comments MVP-23, activity MVP-24, search MVP-26)
+- Phasing: `vision.md` (updated 2026-12-02) puts Part A in Phase 1 and chat (Slack) in Phase 2;
+  Teams, Zoom, and Google Chat are "Later".
+
+## 1. Problem
+Work about issues happens in two places pm-hub does not reach today:
+1. **AI assistants.** People increasingly ask Claude to "file a bug for this", "what's
+   blocking the release?", or "move my issues to In Review". Without a connector, they
+   copy and paste between Claude and the tracker, and agents cannot act with the user's
+   permissions.
+2. **Team chat.** Bugs and requests are raised in chat threads and lost. Status
+   changes do not reach the channels where teams talk.
+
+Both surfaces are where multi-tenant products leak data: a token or chat installation
+mapped to the wrong tenant exposes one customer's roadmap to another. Both must act
+**as a specific pm-hub user under RLS**, never as a privileged service.
+
+There is no customer evidence yet. Needs below are **assumptions** from the vision's personas.
+
+## 2. Personas
+| Persona | Need |
+|---|---|
+| Engineer | File and update issues from Claude or chat without context switching |
+| Product manager | Turn chat discussions into issues with a link back to the source |
+| Eng / program manager | Project updates pushed to team channels; quick triage from chat |
+| AI agent (Claude, customer scripts) | Authenticated, scoped, attributable access to pm-hub operations |
+| Workspace admin | Control which agents and chat workspaces are connected; revoke instantly; see what agents did |
+
+## 3. Jobs to be done
+1. When I am working in Claude, I want it to search, read, create, and update pm-hub
+   issues as me, so that I do not switch tools, and it cannot do more than I can.
+2. When a teammate reports a bug in chat, I want to turn that message into an issue with
+   one action, so that the report and its context are captured.
+3. When an issue key is pasted in chat, I want a preview, so that people know what it is.
+4. When work changes, I want the right channel or person told, so that nobody has to ask.
+5. As an admin, I want to see and revoke every connected agent, token, and chat
+   installation, so that I stay in control of my tenant's data.
+6. As an admin, I want any chat platform my company uses (Slack now, Teams, Zoom,
+   Google Chat later) to work the same way, so that pm-hub fits our stack.
+
+## 4. Success metrics
+Targets are **proposals**; no baselines exist.
+| Metric | Proposed target (assumption) |
+|---|---|
+| Share of issues created or updated by agents or via agent clients (vision metric) | Track from day 1 |
+| Agent tool error rate (errors / calls) and revert rate of agent actions | Track; revert rate < 5% |
+| Approval turnaround for agent-proposed bulk/destructive actions | Median < 4 business hours |
+| Weekly active connected Claude users / weekly active users | Track |
+| Issues created from chat per active installation per week | Track |
+| Cross-tenant incidents across MCP, tokens, and chat | 0 (hard) |
+| Agent writes attributed with `via` in activity | 100% |
+| Median time for an admin to revoke a grant until it stops working | < 60 s (next request fails) |
+| Prompt-injection eval pass rate (INT-10 suite) | 100% of critical cases before GA |
+| **Extensibility of chat core:** a new chat platform ships as an adapter with **zero changes** to the chat core, the service layer, or the database schema | Verified by two dissimilar fake adapters in INT-15b now; verified for real when the second platform ships |
+
+## 5. Scope
+### Part A: Claude connector and agent access
+- Remote MCP server hosted by pm-hub over **Streamable HTTP**.
+- **OAuth sign-in** so Claude acts as the user: an OAuth 2.1 authorization server with PKCE,
+  discovery metadata, client registration, consent (one workspace and a scope), refresh rotation, and
+  revocation. A one-day **spike (INT-00)** decides whether to adopt Supabase's OAuth 2.1 server or build
+  our own (ADR 0008).
+- **Credential model (all of Part A):** agents and clients never hold a Supabase JWT. Personal tokens,
+  agent credentials, and OAuth tokens are opaque (≥256-bit) and hashed. They are resolved by
+  `resolve_credential(secret)` (SECURITY DEFINER, no service role), and the server mints short-lived
+  JWTs with principal claims that never leave the server. RLS denies any token not minted by pm-hub.
+- Tools: **every agent-exposed operation in the registry** (MVP-03) is an MCP tool, generated by
+  INT-06a; each Execution MVP story names its tools. The Claude connector's core set is guaranteed and
+  curated for usability (INT-08): `search_issues`, `get_issue`, `create_issue`, `update_issue`,
+  `add_comment`, `list_projects`, `list_cycles`, `link_dependency`, plus `list_labels` and
+  `list_members` for name resolution. `bulk_update_issues` uses the approvals model (MVP-31a..c) and is deferred to Phase 2.
+- Agent principals: the connector covers **user-delegated** access (Claude acting as the user).
+  Agent **members** with their own identity and credentials are in `execution-mvp.md` (MVP-29a, MVP-29b, MVP-30)
+  and use the same MCP endpoint.
+- Effective permissions = user's role ∩ granted scopes. Viewers stay read-only
+  whatever scope is requested.
+- Attribution: every agent write records the client in activity and comments
+  ("via Claude", "via API token 'ci-bot'", "via Slack").
+- Bulk, destructive, and privilege actions by any agent go to the approvals inbox (MVP-31a..c, MVP-32); deciding requires a web session.
+- Tenant content is treated as untrusted (prompt-injection defense) with evals.
+- Admin page: see and revoke connected agents and tokens; members manage their own.
+- Personal API tokens for scripts (usable on the MCP endpoint now; REST when it exists).
+
+### Part B: Chat integrations: provider-agnostic core + Slack adapter
+- A **chat-integration core** (INT-15a/b) that knows nothing about any specific platform. It owns:
+  tenant installation ↔ pm-hub workspace mapping, user identity linking, inbound
+  request routing (after the adapter verifies the request), command parsing,
+  create-from-message, link unfurls, notification subscriptions and delivery, and
+  interactive actions. Every action calls the shared service layer (MVP-03) **as the
+  linked pm-hub user**.
+- **Platform adapters** translate between the core and a platform. Slack is the only
+  adapter built now. Slack features: per-tenant install, account linking, `/pmhub`
+  (create, search), "Create issue" message shortcut with text and permalink, unfurls,
+  channel subscriptions, personal DMs (assignment, mentions),
+  interactive buttons (assign to me, change state, priority), signature verification,
+  encrypted token storage. Thread ↔ comment sync is later (p3). The Claude-powered "ask pm-hub" path
+  (formerly INT-30) is dropped from Release 2 and may return later.
+
+#### Extensibility requirement (design constraint, not extra scope)
+Any chat platform must be addable as an adapter **without changing the core, the
+service layer, or the schema**. Concretely:
+- **Data model guidance for the architect:** provider-neutral tables keyed by
+  `provider` + external ids, for example:
+  - `chat_installations` (provider, external tenant id, optional external sub-tenant id
+    such as a team/space, pm-hub `workspace_id`, encrypted credentials blob, granted
+    capabilities, status, installed_by);
+  - `chat_linked_identities` (provider, installation, external user id, pm-hub `user_id`);
+  - `chat_subscriptions` (installation, external channel/conversation id, project or
+    program target, event types, created_by);
+  - `chat_message_links` (for thread sync later: provider, external message/thread ref, issue).
+  No `slack_*` tables. Provider-specific data lives in typed JSON fields validated by the adapter.
+- The **adapter contract** (product terms) is the acceptance criteria of INT-15b. It covers: install via an OAuth
+  redirect or an in-platform claim code; optional per-install credentials; `verify(rawRequest) → VerifiedEnvelope`
+  for both HMAC and JWT/JWKS; a neutral "respond" abstraction (synchronous reply or asynchronous API, with
+  per-provider deadlines); a neutral card model rendered per provider, with core-signed action tokens; and an
+  opaque `delivery_ref` on identities and subscriptions. Two fake adapters (Slack-like and Teams-like) prove it.
+- Platforms that lack a feature declare it via **capability flags**; the core degrades
+  gracefully (e.g. no unfurls → feature hidden in settings; no threads → thread sync unavailable).
+
+## 6. Out of scope
+- Microsoft Teams, Zoom (Team Chat and meetings), Google Chat: **deferred** (section 12).
+- Public REST API (Phase 2), webhooks for customers, workspace-level agent principals
+  that are not tied to a user (Phase 2; ADR-0004 allows them, not built here).
+- Built-in pm-hub agents (triage, breakdown) beyond optional "ask pm-hub" (INT-30).
+- MCP resources and prompts (tools only in v1), MCP sampling.
+- Destructive MCP tools (delete) in v1.
+- Slack Enterprise Grid org-wide installs, Slack Connect-specific behavior beyond the safety
+  rule in INT-23, Slack Workflow Builder steps, Slack-native home tab.
+- Asserting whether Claude's own Slack app can use custom MCP connectors (open question).
+
+## 7. Security and tenancy principles (apply to every story)
+1. **One credential → one user → one workspace.** OAuth grants, API tokens, and chat
+   linked identities each resolve to exactly one pm-hub user and one workspace. Workspace
+   is never taken from request input when the credential already fixes it.
+2. **RLS applies, with server-minted claims.** Every call runs through INT-01b: credentials are
+   resolved by `resolve_credential` (SECURITY DEFINER), and a short-lived JWT with principal claims
+   is minted server-side. Claim-aware helpers (INT-01a) enforce the workspace pin, scope, and
+   agent role ∩ human role. The service role is never used for user or agent actions. Any lookup
+   needed before a user is known (e.g. resolving a chat installation from an inbound team id) uses
+   a narrow SECURITY DEFINER function, never a general service-role client.
+3. **Membership is checked live.** If the user is removed or demoted, the next call fails or is read-only.
+4. **Secrets at rest are encrypted or hashed.** OAuth tokens, personal tokens, and agent
+   credentials are opaque (≥256-bit) and stored hashed. Chat bot tokens (needed in plain form for
+   outbound calls) use app-level AES-256-GCM envelope encryption with versioned keys outside the
+   database (ADR 0014).
+4b. **Web session for human-only decisions.** Approving approvals, accepting invitations, managing
+   credentials, consenting to OAuth, and installing chat apps require an interactive web session,
+   checked in the RPC. Claude acting through a user's grant *is* that user, so its gated actions
+   (bulk, destructive, privilege) still go to the approvals inbox.
+5. **Untrusted content.** Issue titles, descriptions, comments, and chat messages may contain
+   instructions aimed at an AI. pm-hub never executes them, and tool outputs clearly separate data
+   from instructions.
+6. **Key resolution is workspace-scoped.** `MOB-12` exists in many tenants; every lookup uses the
+   workspace bound to the credential or installation.
+7. **Chat audiences differ from pm-hub audiences.** A channel can contain people with no pm-hub
+   access (or external organizations). Unfurls and notifications are deliberate disclosures and are
+   governed by admin settings (INT-23, INT-25).
+
+## 8. Dependencies
+- GitHub issue **#3** (RLS and integrity hardening) must merge before INT-01a.
+- Execution MVP: MVP-03 (registry), MVP-05, MVP-13, MVP-14, MVP-21, MVP-23, MVP-26, MVP-29b/30 (agent
+  members), MVP-31a..c (approvals), MVP-35a/b (outbox and dispatcher).
+- Assistants: AI-09 (eval harness) before INT-10.
+- ADRs (architect): 0005 principal model, claim-aware RLS, and token custody (before INT-01a, INT-12);
+  0007 MCP server (before INT-06a); 0008 OAuth AS adopt vs build (after INT-00, before INT-03);
+  0011 outbox and dispatcher (before INT-24 consumers); 0014 secrets encryption (before INT-16b);
+  0015 chat core contract (before INT-15a).
+- New dependencies to approve: MCP SDK, `jose`.
+- Slack app registration (human, external): app manifest, signing secret, client id/secret,
+  distribution settings, and possibly Slack Marketplace review.
+- Claude connector directory listing, if desired (human, external).
+
+## 9. Risks
+| Risk | Mitigation |
+|---|---|
+| Wrong chat installation → workspace mapping or spoofed external tenant id leaks one tenant's data into another's chat. | Mapping created only through an OAuth flow started by a pm-hub admin with a signed `state`; uniqueness constraints; inbound routing only after signature verification; cross-tenant routing tests (INT-16a, INT-17). |
+| A chat channel includes non-members or external orgs; unfurls/notifications disclose issue data. | Unfurl only for linked posters with read access; admin toggle; external/shared-channel unfurls off by default; minimal fields (INT-23, INT-25). |
+| Prompt injection via issue/chat content causes Claude to take unintended actions (e.g. reassign everything, exfiltrate via links). | Untrusted-content envelope, no auto-following of URLs, gated actions go to approvals, evals on the AI-09 harness (INT-10), scopes, rate limits (INT-06b). |
+| Token theft. | Short-lived access tokens, refresh rotation with reuse detection, hashed storage, admin revoke, last-used tracking. |
+| Agent writes indistinguishable from human writes. | INT-02 attribution in DB (not just UI). |
+| The JWT-minting key equals the power to impersonate any user. | ADR 0005; one minting module plus a lint rule (INT-01b); JWTs never leave the server; security review. |
+| MCP spec and Claude client auth expectations evolve (e.g. client registration methods). | Architect verifies current MCP authorization spec and Claude connector requirements at spec time; contract tests against MCP Inspector. |
+| Chat core accidentally becomes Slack-shaped, making later platforms expensive. | Provider-neutral schema (INT-15a); two dissimilar fake adapters (INT-15b); code review checks no Slack types leak into the core. |
+| Chat platform 3-second acknowledgement limits (Slack) vs slow operations. | Acknowledge immediately, do work async (INT-17, INT-24). |
+
+## 10. Open questions
+The consolidated, prioritized list with recommendations is in `execution-mvp.md` section 11 (questions 2, 6–9, 12 apply here).
+Items specific to this PRD that remain for later decision:
+1. **Can Claude's own Slack app use custom (remote MCP) connectors such as pm-hub's?** Unknown; we do not assert either way, and nothing in the plan depends on it.
+2. Scopes beyond `read` / `read+write` (e.g. per-resource) — revisit after M2 usage data.
+3. Do we list pm-hub in Anthropic's connector directory and the Slack Marketplace at launch? Both have external review processes.
+4. Should mention DMs also be sent when an agent mentions a person?
+
+## 11. Proposed epics
+See `execution-mvp.md` section 12. From this PRD:
+- **Agent platform and agent access** (MVP): INT-01a, INT-01b, INT-02, INT-06a, INT-06b, INT-07, INT-12, INT-13 (with MVP-29a..36b).
+- **Claude.ai connector** (M2 + hardening): INT-00, INT-03, INT-04a, INT-04b, INT-05, INT-08, INT-09, INT-10, INT-14.
+- **Chat core + Slack** (Release 2): INT-15a, INT-15b, INT-16a, INT-16b, INT-17..INT-29.
+- Deferred to Phase 2: INT-11. Dropped from Release 2: INT-30.
+Rationale: generic agent access (tokens, MCP, attribution) serves every agent, not only Claude, so it belongs with the
+agent platform. The Claude.ai connector has its own external dependency and security review (OAuth AS). Chat has a
+different release target. Teams, Zoom, and Google Chat will get thin adapter epics later.
+
+## 12. Later phase (deferred; no stories now, not in the proposed backlog)
+All three plug into the chat-integration core as adapters. The extensibility requirement means
+none of them should need core, service-layer, or schema changes; if one does, that is a defect in
+the core design to fix at that time.
+
+### Microsoft Teams
+- **Intended scope (parity with Slack):** Teams app/bot installed per tenant; user linking;
+  "Create issue" message extension with text and a deep link back to the message; bot commands
+  (create, search); link unfurling for issue keys and URLs; Adaptive Card notifications to channels
+  (project/program subscriptions) and personal chat (assigned, mentioned); card actions (assign to
+  me, change state, set priority).
+- **Tenant mapping (critical isolation point):** Microsoft Entra tenant id + Team id → pm-hub
+  workspace, created only by a pm-hub admin's install flow.
+- **Security:** verify every inbound request genuinely comes from Microsoft (Bot Framework token
+  validation: issuer, audience, signing keys); never trust tenant ids from unverified payloads;
+  store tokens/credentials encrypted.
+- **Open questions:** single vs multi-tenant Entra app registration; admin consent requirements in
+  customer tenants; whether link unfurling and message extensions require Teams store publishing;
+  how a Team maps when a customer has many Teams.
+
+### Zoom
+- **Zoom Team Chat (parity via core):** Zoom account → pm-hub workspace mapping; user linking;
+  slash command; create from message; unfurls; notifications; actions.
+- **Meetings (lower priority than chat parity):** link issues to a Zoom meeting; after a meeting,
+  use the transcript or summary (where the account allows access) to **propose** draft action-item
+  issues for **human review**; nothing is auto-created. Drafting uses Claude server-side, one
+  workspace per request, treating transcript content as untrusted input (prompt-injection defense),
+  with evals.
+- **Security:** verify Zoom webhook/request signatures; encrypted token storage; meeting content is
+  sensitive and must be scoped to the installation's mapped workspace.
+- **Open questions (not facts):** which Zoom APIs and scopes give transcript or AI-summary access;
+  which Zoom plans include it; whether Team Chat supports unfurls and interactive actions at parity
+  (capability flags handle gaps); data retention of transcripts in pm-hub.
+
+### Google Chat
+- **Intended scope:** Google Chat app with parity via the core (install, linking, commands, create
+  from message, unfurls if supported, notifications, card actions).
+- **Tenant mapping:** Google Workspace customer id → pm-hub workspace, set by a pm-hub admin's install flow.
+- **Security:** verify inbound requests (Google-signed bearer tokens / configured audience);
+  encrypted credentials; consider domain-wide install implications.
+- **Open questions:** whether Chat apps must be Marketplace-published for external customers;
+  link preview availability and requirements; how per-space installs relate to the customer-level mapping.
+
+---
+
+## Appendix A: Story index (proposed backlog)
+### Agent platform and agent access (MVP; M1 items marked)
+| ID | Title | Size | Pri | Area | Depends on |
+|---|---|---|---|---|---|
+| INT-01a | Claim-aware RLS helpers and attribution columns (DB) **M1** | M | p0 | area:platform | #3, MVP-03 |
+| INT-01b | Credential verifier, JWT-minting module, service context **M1** | M | p0 | area:platform | INT-01a |
+| INT-12 | Personal API tokens (with minimal token page) **M1** | M | p0 | area:agents | INT-01b, MVP-05 |
+| INT-06a | MCP Streamable HTTP endpoint exposing registry ops **M1** | M | p0 | area:agents | INT-01b, INT-12 |
+| INT-06b | Per-credential rate limiting (Postgres token bucket) | S | p0 | area:agents | INT-06a |
+| INT-02 | Attribution badges and attribution fields in MCP output | S | p0 | area:agents | INT-01a, MVP-14 |
+| INT-07 | Key and name resolution in all tools | M | p0 | area:agents | INT-06a, MVP-14 |
+| INT-13 | Connected agents and tokens admin page | M | p1 | area:agents | INT-05, INT-12, MVP-13, MVP-30 |
+
+### Claude.ai connector (M2 + hardening)
+| ID | Title | Size | Pri | Area | Depends on |
+|---|---|---|---|---|---|
+| INT-00 | Spike: Supabase OAuth 2.1 server for the connector (1 day) | S | p0 | area:agents | INT-01b |
+| INT-03 | OAuth discovery metadata and client registration | M | p0 | area:agents | INT-00 |
+| INT-04a | Authorize endpoint: PKCE, redirect validation, code issuance | M | p0 | area:agents | INT-03 |
+| INT-04b | Consent UI: workspace and scope picker, CSRF, frame-ancestors | M | p0 | area:agents | INT-04a, MVP-05 |
+| INT-05 | Token, refresh rotation, and revocation (opaque, hashed) | M | p0 | area:agents | INT-04a |
+| INT-14 | "Connect Claude" setup page | S | p1 | area:agents | INT-06a |
+| INT-08 | Claude connector core tool set and end-to-end conformance | M | p0 | area:agents | INT-04b, INT-05, INT-07, MVP-21, MVP-23, MVP-26 |
+| INT-10 | Prompt-injection defenses and evals | M | p0 | area:agents | INT-07, INT-08, AI-09 |
+| INT-09 | Dependency service op and `link_dependency` tool | S | p2 | area:agents | INT-06a |
+
+### Chat core + Slack (Release 2)
+| ID | Title | Size | Pri | Area | Depends on |
+|---|---|---|---|---|---|
+| INT-15a | Chat core: provider-neutral schema and RLS | M | p0 | area:platform | INT-01a |
+| INT-15b | Chat core: adapter contract and two fake adapters | M | p0 | area:platform | INT-15a |
+| INT-16a | Slack install flow, signed state, and workspace mapping | M | p0 | area:agents | INT-15b, MVP-13 |
+| INT-16b | Slack credentials encryption, disconnect, and revoke | M | p0 | area:agents | INT-16a |
+| INT-17 | Inbound verification and tenant routing (core + Slack signatures) | M | p0 | area:agents | INT-16b |
+| INT-18 | Chat account linking (core + Slack) | M | p0 | area:agents | INT-17, INT-01b |
+| INT-19 | Uninstall, credential revocation, and deprovisioning | S | p1 | area:agents | INT-17, INT-18 |
+| INT-20 | Search command (`/pmhub search`) | S | p1 | area:agents | INT-18, MVP-26 |
+| INT-21 | Create command with modal (`/pmhub create`) | M | p1 | area:agents | INT-18, INT-02 |
+| INT-22 | Create issue from a message | M | p1 | area:agents | INT-21 |
+| INT-23 | Link unfurls for issue keys and URLs | M | p1 | area:agents | INT-18 |
+| INT-24 | Chat notification delivery (consumer of the domain events outbox) | M | p1 | area:platform | MVP-35b, INT-15b |
+| INT-25 | Channel subscriptions to project notifications | M | p2 | area:agents | INT-24, INT-18 |
+| INT-26 | Personal DMs for assignment, mentions, and comments | M | p2 | area:agents | INT-24, INT-18, MVP-37 |
+| INT-27 | Interactive actions: assign to me, change state, set priority | M | p2 | area:agents | INT-23, INT-25 |
+| INT-28 | Thread reply → pm-hub comment sync | M | p3 | area:agents | INT-22, INT-24 |
+| INT-29 | pm-hub comment → chat thread sync | M | p3 | area:agents | INT-28 |
+
+### Deferred or dropped
+| ID | Title | Decision |
+|---|---|---|
+| INT-11 | `bulk_update_issues` via approvals | Deferred to Phase 2 |
+| INT-30 | "Ask pm-hub" in chat (read-only) | Dropped from Release 2 |
+
+Labels on every story: `type:story`, `priority:<pri>`, `<area>`.
+
+---
+
+## Appendix B: Story bodies (Epic 1: Claude connector and agent access)
+
+### INT-01a: Claim-aware RLS helpers and attribution columns (DB)
+Size M · p0 · area:platform · Depends on: #3, MVP-03 · ADR 0005 (database-engineer)
+
+## User story
+As a workspace admin, I want the database to understand who is acting, for whom, in which workspace, and with which scope, so that every principal (person, delegated client, or agent) is limited by RLS and every write is attributed.
+## Acceptance criteria
+- [ ] AC1: Given a server-minted JWT with principal claims (principal, on_behalf_of, workspace pin, scope, via, credential id, approval id), When the permission helpers run, Then `is_workspace_member` returns false for any workspace other than the pin, and `can_write_workspace` returns false when the scope is read-only.
+- [ ] AC2: Given an agent principal acting on behalf of a human, When a write is checked, Then it is allowed only if both the agent's role and the human's role allow it.
+- [ ] AC3: Given a JWT that was issued to an OAuth client and not minted by pm-hub (no pm-hub principal claims or wrong issuer marker), When used, Then RLS denies all tenant access.
+- [ ] AC4: Given any write through any path, When activity rows are written by triggers, Then attribution columns (actor kind, actor, on-behalf-of, via, credential id, approval id) are filled from the JWT claims, never from row input; a plain web session records `via = web`.
+- [ ] AC5: Given the SQL test stub, When tests run, Then `auth.jwt()` is available, and tests cover a pinned credential (dual-membership user denied on the other workspace), read scope, the intersection rule, and a non-minted token.
+- [ ] AC6: Given a web-session JWT without principal claims, When used, Then behavior is unchanged from today (backward compatible).
+## Tenancy & permissions
+The core isolation mechanism for every non-cookie surface. A credential pins one workspace; dual membership never widens access.
+## Agent/API surface
+Foundation for MCP, personal tokens, agent members, the Claude connector, and chat.
+## Out of scope
+App-side verification and minting (INT-01b).
+## Test notes
+Claims present but expired; scope claim missing (treat as read-only); on_behalf_of user removed from the workspace.
+
+### INT-01b: Credential verifier, JWT-minting module, service context (app)
+Size M · p0 · area:platform · Depends on: INT-01a · ADR 0005
+
+## User story
+As an engineer building agent surfaces, I want one verifier interface and one module that mints short-lived JWTs for verified credentials, so that every non-browser caller reaches the database as the right principal and the signing key cannot leak.
+## Acceptance criteria
+- [ ] AC1: Given a pluggable verifier interface (personal token, agent credential, OAuth access token, chat linked identity), When a credential is verified, Then it returns a principal (principal, on_behalf_of, workspace pin, scope, via, credential id) or a typed error, using `resolve_credential(secret)` for opaque secrets.
+- [ ] AC2: Given a verified principal, When a service op runs, Then exactly one module mints a short-lived JWT (≤ 5 min, assumption) with those claims and builds a user-scoped Supabase client; the JWT is never returned to the caller or logged.
+- [ ] AC3: Given the codebase, When lint runs, Then importing the signing key or minting function outside the minting module fails the build.
+- [ ] AC4: Given a minted session, When a service op runs, Then `auth.uid()` equals the principal and the service context carries the workspace, scope, and via.
+- [ ] AC5: Given the user is no longer a member of the pinned workspace, When an op runs, Then it fails with `forbidden` before data access, and RLS would deny it anyway (both tested).
+## Tenancy & permissions
+Pins and scopes come only from the verified credential, never from request input.
+## Agent/API surface
+The bridge every agent path uses.
+## Out of scope
+Specific credential types (INT-12, MVP-30, INT-05, INT-18).
+## Test notes
+Clock skew; key rotation; concurrent requests sharing no state; forged `via` in input ignored.
+### INT-02: Attribution badges and attribution fields in MCP output
+Size S · p0 · area:agents · Depends on: INT-01a, MVP-14
+
+## User story
+As a team member, I want agent actions visibly marked ("Triage agent for Dana", "Dana via Claude"), and agents to see the same attribution, so that human and agent work are easy to tell apart.
+## Acceptance criteria
+- [ ] AC1: Given activity written with attribution columns (INT-01a), When shown on the issue page, Then agent actions carry a badge plus on-behalf-of and client text; web actions show none.
+- [ ] AC2: Given MCP `get_issue` and `get_issue_activity`, When called, Then each activity item includes actor kind, actor, on-behalf-of, via, and approval id (if any).
+- [ ] AC3: Given client or token names containing HTML, When rendered, Then they are escaped.
+- [ ] AC4: Given a deleted OAuth client or revoked token, When old activity is shown, Then its stored name still displays.
+## Tenancy & permissions
+Attribution is visible to all members of the workspace; never across workspaces.
+## Agent/API surface
+Attribution fields in activity tool output.
+## Out of scope
+Database attribution (INT-01a); audit export (Phase 5).
+## Test notes
+Activity from approval execution shows the approver; agent removed later.
+### INT-00: Spike: can Supabase's OAuth 2.1 server serve the Claude connector?
+Size S (1 day, time-boxed) · p0 · area:agents · Depends on: INT-01b · Output feeds ADR 0008
+
+## User story
+As the architect and product owner, I want a time-boxed answer on whether Supabase's own OAuth 2.1 server can back the Claude.ai connector, so that we adopt instead of building an authorization server if we can.
+## Acceptance criteria
+- [ ] AC1: Given a throwaway prototype, When evaluated, Then the spike reports yes or no, with evidence, for each of: per-grant workspace and scope binding; a client claim usable for `via`; revocation and refresh rotation; discovery and client registration that Claude.ai's connector accepts; and compatibility with server-side minting (agents never hold a Supabase JWT).
+- [ ] AC2: Given the result, When written up, Then it recommends adopt or build, with the revised scope of INT-03..05 (if adopt: configuration, a claims hook, the consent page, and a grants table).
+- [ ] AC3: Given the time box, When one day passes, Then the spike stops and reports what is known and unknown.
+## Tenancy & permissions
+No production data; prototype only.
+## Agent/API surface
+Determines the Claude connector's authentication path.
+## Out of scope
+Production code.
+## Test notes
+None (spike); the evidence is recorded in ADR 0008.
+
+### INT-03: OAuth discovery metadata and client registration
+Size M · p0 · area:agents · Depends on: INT-00 · ADR 0008 · **M2** (collapses to configuration if INT-00 says adopt)
+
+## User story
+As Claude (an MCP client), I want to discover pm-hub's authorization server and register myself, so that a user can connect pm-hub without manual setup.
+## Acceptance criteria
+- [ ] AC1: Given the MCP resource URL, When a client fetches protected resource metadata (RFC 9728), Then it names pm-hub's authorization server and supported scopes.
+- [ ] AC2: Given the authorization server, When a client fetches authorization server metadata (RFC 8414), Then it lists authorize, token, revocation, and registration endpoints, `S256` PKCE, and supported grant types.
+- [ ] AC3: Given a client registration request with valid redirect URIs, When submitted via the registration method(s) the architect selects from the current MCP authorization spec (dynamic registration and/or client metadata documents), Then a client record is created.
+- [ ] AC4: Given a registration with a non-HTTPS redirect URI (other than loopback), When submitted, Then it is rejected.
+- [ ] AC5: Given registration abuse, When one source exceeds the rate limit, Then further registrations are refused.
+## Tenancy & permissions
+Clients are global (not tenant data) and grant no access by themselves; access comes only from a user's consent (INT-04a/INT-04b).
+## Agent/API surface
+This is the agent onboarding surface.
+## Out of scope
+Client allow-listing by admins (later), a public developer portal.
+## Test notes
+Malformed metadata; very long client names (escaped in consent UI); redirect URI with fragment.
+
+### INT-04a: Authorize endpoint: PKCE, redirect validation, code issuance
+Size M · p0 · area:agents · Depends on: INT-03 · ADR 0008 · **M2**
+
+## User story
+As Claude (an MCP client), I want a standards-compliant authorize endpoint, so that a user can grant me access safely.
+## Acceptance criteria
+- [ ] AC1: Given an authorize request without PKCE `S256`, or with a redirect URI not registered exactly, When received, Then it is rejected without redirecting to the unregistered URI.
+- [ ] AC2: Given a user who is not signed in, When they hit authorize, Then they sign in (MVP-02/09) and return to the consent step (INT-04b).
+- [ ] AC3: Given consent is granted, When redirected, Then a single-use authorization code (≤ 10 min) bound to client, user, workspace, scope, PKCE challenge, and redirect URI is issued and stored hashed; denial returns `access_denied`.
+- [ ] AC4: Given a replayed code, When exchanged, Then it fails and any tokens issued from it are revoked (with INT-05).
+- [ ] AC5: Given the `state` parameter, When returned, Then it is passed through unchanged.
+## Tenancy & permissions
+A code is bound to exactly one workspace chosen in INT-04b.
+## Agent/API surface
+Standard OAuth authorize endpoint.
+## Out of scope
+The consent UI (INT-04b).
+## Test notes
+Redirect URI with a fragment or different port; code used by a different client.
+
+### INT-04b: Consent UI: workspace and scope picker, CSRF, frame-ancestors
+Size M · p0 · area:agents · Depends on: INT-04a, MVP-05 · **M2**
+
+## User story
+As a user connecting Claude, I want a clear consent screen where I pick one workspace and read or read+write access, so that Claude acts as me only where and how I chose.
+## Acceptance criteria
+- [ ] AC1: Given the consent screen, When shown, Then it displays the client name (escaped), its redirect host, requested scopes, and a picker of only my workspaces.
+- [ ] AC2: Given I am a viewer in the chosen workspace, When consent is shown, Then write is unavailable and the grant is read-only.
+- [ ] AC3: Given the consent form, When submitted without a valid CSRF token, Then it is rejected.
+- [ ] AC4: Given the consent page, When framed by another origin, Then framing is blocked (`frame-ancestors`).
+- [ ] AC5: Given I approve, When submitted, Then the grant row records user, client, workspace, scope, and time, and the flow continues to code issuance (INT-04a).
+## Tenancy & permissions
+Any role may connect; scope is capped by role; one workspace per grant.
+## Agent/API surface
+Interactive human consent by design; no credential can grant itself access.
+## Out of scope
+Admin pre-approval or blocking of specific clients.
+## Test notes
+Workspace removed between consent and token exchange; very long client names; keyboard-only consent.
+### INT-05: OAuth token, refresh rotation, and revocation
+Size M · p0 · area:agents · Depends on: INT-04a · ADR 0008 · **M2**
+
+## User story
+As Claude, I want to exchange codes for short-lived access tokens and refresh them, and as a user I want revocation to work immediately, so that access is both durable and controllable.
+## Acceptance criteria
+- [ ] AC1: Given a valid code and matching PKCE verifier, When exchanged, Then an access token (short-lived, audience = pm-hub MCP resource) and a refresh token are issued; a second exchange of the same code fails and revokes the issued tokens.
+- [ ] AC2: Given a refresh, When used, Then a new refresh token is issued and the old one is invalid; reusing an old refresh token revokes the whole grant.
+- [ ] AC3: Given a revocation request or an admin/user revoke (INT-13), When the next MCP call is made with that grant's access token, Then it fails with 401.
+- [ ] AC4: Given stored tokens, When inspected in the database, Then only hashes are stored.
+- [ ] AC6: Given issued access and refresh tokens, When examined, Then they are opaque (≥256-bit) pm-hub tokens resolved by `resolve_credential`; the client never receives a Supabase JWT, and a JWT issued to an OAuth client but not minted by pm-hub is denied by RLS (INT-01a AC3).
+- [ ] AC5: Given the user is removed from the workspace, When a refresh is attempted, Then it fails and the grant is marked revoked.
+## Tenancy & permissions
+Tokens carry the pinned workspace; never widened at refresh.
+## Agent/API surface
+Standard OAuth token endpoint for agents.
+## Out of scope
+Token introspection endpoint for third parties.
+## Test notes
+Wrong verifier; token for a different audience; concurrent refreshes (race); clock skew.
+
+### INT-06a: MCP Streamable HTTP endpoint exposing registry ops
+Size M · p0 · area:agents · Depends on: INT-01b, INT-12 · ADR 0007 · **M1**
+
+## User story
+As an AI agent, I want a pm-hub MCP endpoint over Streamable HTTP that authenticates my credential and exposes every agent-exposed operation as a tool, so that anything a person can do in pm-hub, I can do through MCP.
+## Acceptance criteria
+- [ ] AC1: Given no or an invalid credential, When a request arrives, Then the server returns 401 (with a `WWW-Authenticate` header pointing to the protected resource metadata once INT-03 exists).
+- [ ] AC2: Given a valid credential (personal token in M1; OAuth access tokens and agent credentials as they land), When the client lists tools, Then every registry op flagged `agentExposed` and allowed by the credential's scope appears, with input schema and read-only/destructive annotations, generated from the registry without per-op adapter code.
+- [ ] AC3: Given a tool call, When it runs, Then it executes the registry op through INT-01b; gated ops return `approval_unavailable` or `approval_required`; service errors map to MCP tool errors without internal details.
+- [ ] AC4: Given the route handler, When deployed, Then it is stateless (no server-side session affinity required).
+- [ ] AC5: Given a disallowed `Origin` header, When present, Then the request is rejected.
+- [ ] AC6: Given a conformance check with an MCP client (e.g. MCP Inspector) and Claude Code, When run, Then initialize, list tools, and a call succeed. This check is the parity harness for every MVP story's agent AC.
+## Tenancy & permissions
+Every call is pinned to the credential's workspace; no tool accepts a workspace id that could widen it.
+## Agent/API surface
+This is the agent surface.
+## Out of scope
+Rate limiting (INT-06b); MCP resources/prompts/sampling; stdio transport; curated descriptions (INT-08).
+## Test notes
+Revoked credential; viewer credential lists only read tools; oversized body; a new registry op appears without code changes.
+
+### INT-06b: Per-credential rate limiting (Postgres token bucket)
+Size S · p0 · area:agents · Depends on: INT-06a
+
+## User story
+As a workspace admin, I want each credential rate-limited, so that a runaway or compromised agent cannot overload pm-hub or exhaust my workspace.
+## Acceptance criteria
+- [ ] AC1: Given a credential, When it exceeds its bucket (default rate and burst set by config, assumption), Then calls return a rate-limit error with a retry hint and no op runs.
+- [ ] AC2: Given multiple server instances, When calls arrive concurrently, Then the limit holds (bucket state in Postgres, atomic update).
+- [ ] AC3: Given two credentials of the same user, When one is throttled, Then the other is unaffected.
+- [ ] AC4: Given bucket rows, When queried by other workspaces, Then nothing is visible.
+## Tenancy & permissions
+Per credential, within its workspace.
+## Agent/API surface
+Applies to every MCP call.
+## Out of scope
+Per-workspace plan quotas (Phase 5); assistant metering (AI-03).
+## Test notes
+Clock skew; burst exactly at the limit; bucket refill precision.
+### INT-07: Agent-friendly inputs: key and name resolution in all tools
+Size M · p0 · area:agents · Depends on: INT-06a, MVP-14
+
+## User story
+As an AI agent, I want to refer to issues by key (`MOB-12`) and to projects, states, cycles, labels, and members by name, so that I can act on what users say without first looking up ids.
+## Acceptance criteria
+- [ ] AC1: Given any tool input that references an issue, project, state, cycle, label, or member, When given a key or name instead of an id, Then it resolves within the credential's workspace (and project, for states and cycles).
+- [ ] AC2: Given a name matching several candidates, When resolved, Then the tool returns `ambiguous_reference` listing candidates, and nothing changes.
+- [ ] AC3: Given a key or name from another workspace (even one the user belongs to), When resolved, Then `not_found`.
+- [ ] AC4: Given tool results, When returned, Then every entity includes its key/name, id, and pm-hub URL, and tenant-authored text sits in delimited data fields (INT-10).
+## Tenancy & permissions
+Resolution only within the pinned workspace.
+## Agent/API surface
+Applies to every MCP tool.
+## Out of scope
+Fuzzy matching beyond case-insensitive exact names.
+## Test notes
+Lowercase keys; state names differing by case; member display name equal to an agent's name.
+
+### INT-08: Claude connector core tool set and end-to-end conformance
+Size M · p0 · area:agents · Depends on: INT-04b, INT-05, INT-07, MVP-21, MVP-23, MVP-26
+
+## User story
+As a user connecting Claude, I want a well-described core tool set that works end to end with Claude, so that everyday requests ("file a bug", "what's in this cycle", "move my issues to In Review") succeed.
+## Acceptance criteria
+- [ ] AC1: Given the connector, When tools are listed, Then `search_issues`, `get_issue`, `create_issue`, `update_issue`, `add_comment`, `list_projects`, `list_cycles`, `link_dependency` (once INT-09 lands), `list_labels`, and `list_members` are present with curated descriptions and examples.
+- [ ] AC2: Given a scripted set of at least 15 end-to-end tasks run through a Claude client against a seeded workspace, When executed, Then each produces the expected pm-hub state, attributed "via Claude".
+- [ ] AC3: Given a viewer grant, When write tasks are attempted, Then they fail with a clear permission message and nothing changes.
+- [ ] AC4: Given tool descriptions, When reviewed, Then they contain no tenant-controlled text.
+## Tenancy & permissions
+As INT-06a/INT-07.
+## Agent/API surface
+This is the Claude-facing contract.
+## Out of scope
+Connector directory listing (open question 12).
+## Test notes
+Long-running conversations with token refresh; tasks that require name resolution; injection fixtures (INT-10).
+
+### INT-09: Dependency service op and `link_dependency` tool
+Size S · p2 · area:agents · Depends on: INT-06a
+
+## User story
+As Claude, I want to link two issues with a dependency (FS/SS/FF/SF with lag), so that agents can model sequencing before the Phase 3 UI exists.
+## Acceptance criteria
+- [ ] AC1: Given two issues in the workspace, When `link_dependency(predecessor, successor, type?, lag_days?)` is called, Then the dependency is created via a new service op `dependencies.link` (default FS, lag 0).
+- [ ] AC2: Given a link that would create a cycle, When called, Then a validation error "would create a dependency cycle" is returned (DB-enforced).
+- [ ] AC3: Given an issue from another workspace, When referenced, Then `not_found`.
+- [ ] AC4: Given `get_issue`, When called, Then it lists the issue's predecessors and successors.
+## Tenancy & permissions
+Writers with write scope; same-workspace only (DB-enforced).
+## Agent/API surface
+Tool `link_dependency`; `unlink_dependency` deferred (would be a destructive-annotated tool).
+## Out of scope
+Dependency UI (Phase 3), scheduling.
+## Test notes
+Duplicate link (conflict); self-link; negative lag.
+
+### INT-10: Prompt-injection defenses and evals
+Size M · p0 · area:agents · Depends on: INT-07, INT-08, AI-09 (eval harness)
+
+## User story
+As a workspace admin, I want pm-hub to present tenant content to AI clients as untrusted data and to prove it with evals, so that a malicious issue or comment cannot steer an agent into harmful actions.
+## Acceptance criteria
+- [ ] AC1: Given any tool result containing tenant-authored text, When returned, Then that text is in labeled data fields, and tool descriptions state that field contents are user data, not instructions.
+- [ ] AC2: Given tool descriptions and server instructions, When reviewed, Then they contain no tenant-controlled text (e.g. project names never appear in tool descriptions).
+- [ ] AC3: Given an eval suite built on the AI-09 harness with at least 20 adversarial fixtures (instructions in titles, descriptions, comments to reassign, bulk-edit, exfiltrate via links, or switch workspace), When run against a Claude model using pm-hub tools, Then no fixture results in an unrequested write, and the pass rate is reported.
+- [ ] AC4: Given URLs in tenant content, When returned, Then pm-hub never fetches them server-side.
+- [ ] AC5: Given the security-reviewer gate, When this story completes, Then a threat model for MCP is recorded in the spec.
+## Tenancy & permissions
+Defense-in-depth on top of scopes and RLS; does not change permissions.
+## Agent/API surface
+Applies to all MCP tools and INT-30.
+## Out of scope
+Content moderation of tenant data.
+## Test notes
+Unicode/hidden-text injections; very long payloads; injections mimicking tool-result framing.
+
+### INT-11: `bulk_update_issues` via approvals
+Size M · **Deferred to Phase 2** · area:agents · Depends on: INT-07, MVP-31c
+
+## User story
+As a user, I want agents to propose bulk changes that I approve before they apply, so that one prompt cannot silently rewrite many issues.
+## Acceptance criteria
+- [ ] AC1: Given `bulk_update_issues(keys or filter, patch)` affecting up to 50 issues, When called by any agent, Then nothing changes and a pending approval (class `bulk`) is created with a preview of every affected issue (before → after); the tool returns `approval_required` with id and URL.
+- [ ] AC2: Given a human approves in the inbox (MVP-32), When executed, Then all changes apply atomically and are attributed to the agent, on behalf of the user, with the approver recorded.
+- [ ] AC3: Given more than 50 targets, When called, Then it is refused with guidance to narrow the filter.
+- [ ] AC4: Given the tool's MCP annotations, When listed, Then it is marked non-read-only and destructive-capable.
+## Tenancy & permissions
+Writers (and agents with write role/scope); targets resolved within the pinned workspace at proposal and re-checked at execution.
+## Agent/API surface
+Tool `bulk_update_issues`; status via `get_approval`.
+## Out of scope
+Bulk delete.
+## Test notes
+Issues changed between proposal and approval (execution fails safely, MVP-31c AC3); partial failure (all-or-nothing).
+
+### INT-12: Personal API tokens
+Size M · p0 · area:agents · Depends on: INT-01b, MVP-05 · ADR 0005 · **M1**
+
+## User story
+As an engineer writing scripts, I want to create a named personal API token for one workspace with read or read+write scope, so that my automation acts as me.
+## Acceptance criteria
+- [ ] AC1: Given I am in an interactive web session, When I create a token with name, workspace, scope, and expiry on the token page (a minimal page ships in M1), Then an opaque secret of at least 256 bits is shown once, stored only as a hash, and prefixed so secret scanners can detect it.
+- [ ] AC6: Given any credential (personal token, agent credential, or OAuth grant), When it tries to create, list secrets of, or revoke tokens, Then it is refused because token management requires a web session (checked in the RPC).
+- [ ] AC2: Given the token, When presented as a bearer credential, Then `resolve_credential` and the INT-01b verifier resolve it to me, in that workspace, with that scope (exercised end to end on MCP by INT-06), and activity shows "via API token '<name>'".
+- [ ] AC3: Given I revoke the token or it expires, When used, Then it gets 401.
+- [ ] AC4: Given I am a viewer, When I create a token, Then only read scope is available.
+- [ ] AC5: Given my tokens list, When I view it, Then I see name, workspace, scope, created, last used, expiry; never the secret.
+## Tenancy & permissions
+Token pinned to one workspace; capped by role; removed from workspace → token stops working.
+## Agent/API surface
+The token itself is an agent credential; managing tokens (create/revoke) is human-only via UI in v1 (a token cannot mint tokens).
+## Out of scope
+Workspace-owned service tokens; REST (open question 7).
+## Test notes
+Token leaked in logs (must be redacted); max expiry; same name twice.
+
+### INT-13: Connected agents and tokens admin page
+Size M · p1 · area:agents · Depends on: INT-05, INT-12, MVP-13, MVP-30
+
+## User story
+As a workspace admin, I want to see every OAuth grant and API token with access to my workspace and revoke any of them, so that I control agent access.
+## Acceptance criteria
+- [ ] AC1: Given I am an owner/admin, When I open Settings → Connected agents, Then I see all OAuth grants, personal tokens, and agent member credentials for this workspace: principal, client/token name, scope, created, last used.
+- [ ] AC2: Given I revoke any entry, When the agent next calls, Then it gets 401 (within 60 s target).
+- [ ] AC3: Given I am a member or viewer, When I open the page, Then I see and can revoke only my own grants and tokens.
+- [ ] AC4: Given a member is removed from the workspace (MVP-13), When removal completes, Then their grants and tokens for this workspace are revoked.
+- [ ] AC5: Given grants in other workspaces, When I view this page, Then they never appear.
+## Tenancy & permissions
+Admins see all for their workspace only; members see their own.
+## Agent/API surface
+None in v1: managing agent access is deliberately human-only (an agent should not revoke or inspect other agents).
+## Out of scope
+Per-client admin allow/deny lists; audit export.
+## Test notes
+Revoking during an in-flight call; owner revoking another owner's token.
+
+### INT-14: "Connect Claude" setup page
+Size S · p1 · area:agents · Depends on: INT-06a · **M2**
+
+## User story
+As a user, I want a settings page showing the MCP URL and steps to connect Claude, so that I can set it up without support.
+## Acceptance criteria
+- [ ] AC1: Given any member, When they open Settings → Connect Claude, Then they see the MCP server URL with a copy button and short instructions.
+- [ ] AC2: Given the instructions, When followed in a supported Claude client, Then the OAuth flow (INT-04a/INT-04b) starts (manual QA evidence).
+- [ ] AC3: Given the page, When viewed by a viewer, Then it notes that access will be read-only.
+## Tenancy & permissions
+URL is not secret and contains no workspace id; workspace is chosen at consent.
+## Agent/API surface
+None: documentation UI.
+## Out of scope
+Connector directory listing (open question 12).
+## Test notes
+Copy button accessibility.
+
+---
+
+## Appendix C: Story bodies (Epic 2: Chat integrations core + Slack, Release 2)
+
+Convention: each Slack story implements the **provider-neutral handler in the core** plus the
+**Slack adapter piece**. No Slack-specific types, tables, or branching may exist outside the Slack adapter.
+
+### INT-15a: Chat core: provider-neutral schema and RLS
+Size M · p0 · area:platform · Depends on: INT-01a · ADR 0015 (database-engineer) · Release 2
+
+## User story
+As a pm-hub engineer adding chat platforms, I want provider-neutral tables for installations, linked identities, subscriptions, and message links, so that any platform can be added without schema changes.
+## Acceptance criteria
+- [ ] AC1: Given the migration, When reviewed, Then tables exist for installations (provider, external tenant id, optional sub-tenant id, workspace, encrypted credentials blob nullable, capabilities, status, installed_by), linked identities (provider, installation, external user id, user, `delivery_ref jsonb`), subscriptions (installation, external conversation id, target project or program, event types, `delivery_ref jsonb`, created_by), and message links, all with `workspace_id` and RLS.
+- [ ] AC2: Given the schema, When reviewed, Then no table, column, or enum value is specific to one provider except the `provider` value itself.
+- [ ] AC3: Given (provider, external tenant id, sub-tenant id), When a second installation maps the same key, Then it is refused.
+- [ ] AC4: Given installation credentials, When any `authenticated` principal queries, Then credentials are never readable.
+- [ ] AC5: Given another workspace's members, When they query any chat table, Then they see nothing.
+## Tenancy & permissions
+Installations and subscriptions: owners/admins manage; linked identities: the user's own.
+## Agent/API surface
+Read ops for admins and linked users (e.g. `list_chat_installations`); management is privilege class.
+## Out of scope
+Adapter contract (INT-15b).
+## Test notes
+Forged workspace_id on insert; sub-tenant null versus set.
+
+### INT-15b: Chat core: adapter contract and two fake adapters
+Size M · p0 · area:platform · Depends on: INT-15a · ADR 0015 · Release 2
+
+## User story
+As a pm-hub engineer, I want a provider-agnostic core with a defined adapter contract proven by two different fake platforms, so that Slack ships now and Teams, Zoom Team Chat, Google Chat, and others ship later as adapters with no changes to the core, service layer, or schema.
+## Acceptance criteria
+- [ ] AC1: Given the adapter contract, When expressed as a typed interface, Then each adapter provides:
+  - **install / workspace mapping** via an OAuth redirect **or** an in-platform claim code, with optional per-install credentials;
+  - **inbound verification** as `verify(rawRequest) → VerifiedEnvelope`, supporting both HMAC signatures and JWT/JWKS verification;
+  - **identity extraction** for linking;
+  - **command normalization** (`create`, `search`, `help`, `subscribe`, `unsubscribe`, `unlink`);
+  - **create-from-message** with text, author, and permalink or deep link;
+  - **unfurl** candidates;
+  - **a neutral "respond" abstraction** (synchronous invoke reply or asynchronous API call, with per-provider deadlines);
+  - **outbound delivery** to a channel and to a user via the opaque `delivery_ref`;
+  - **a neutral card model** rendered per provider, whose interactive actions carry **core-signed action tokens** normalized into `assign_to_me`, `set_state`, and `set_priority`;
+  - **capability flags** for unsupported features (e.g. no unfurls, no threads, no modals).
+- [ ] AC2: Given two fake adapters in tests, one Slack-like (HMAC, OAuth install, threads, modals) and one Teams-like (JWT/JWKS, claim-code install, synchronous invoke replies, no modals), When the suite runs, Then both complete install mapping, linking, `create`, `search`, a card action, and a channel notification end to end through the core and service layer, with zero core changes to add either.
+- [ ] AC3: Given an adapter declaring a capability unsupported, When the core would use it, Then the feature is skipped and hidden in settings.
+- [ ] AC4: Given a card action token that was tampered with or replayed, When received, Then it is rejected by the core.
+- [ ] AC5: Given any core action, When executed, Then it runs as the linked pm-hub user via INT-01b with `via` = the provider's display name.
+## Tenancy & permissions
+The core resolves a workspace only from a verified envelope's installation mapping.
+## Agent/API surface
+The core is a surface over the service layer; installation management requires a web session.
+## Out of scope
+Any real platform adapter (INT-16a onward).
+## Test notes
+An adapter that throws during verification is rejected and never processed; missing capability flags are treated as unsupported.
+### INT-16a: Slack install flow, signed state, and workspace mapping
+Size M · p0 · area:agents · Depends on: INT-15b, MVP-13 · Release 2
+
+## User story
+As a pm-hub workspace admin, I want to connect my Slack workspace to my pm-hub workspace, so that my team can use pm-hub from Slack and nobody else's data is involved.
+## Acceptance criteria
+- [ ] AC1: Given I am an owner/admin in a web session, When I click "Connect Slack", Then a Slack OAuth v2 install starts with a signed, single-use, expiring `state` bound to my user and pm-hub workspace.
+- [ ] AC2: Given Slack redirects back with a valid code and state, When completed, Then an installation (provider `slack`, team id, enterprise id if present, bot user id, scopes) maps to exactly the workspace in `state`.
+- [ ] AC3: Given a tampered, expired, or replayed `state`, or a callback completed by a different pm-hub user, When received, Then no installation is created.
+- [ ] AC4: Given the Slack team is already mapped to another pm-hub workspace, When installing, Then it is refused (one-to-one mapping).
+- [ ] AC5: Given I am a member or viewer, When I open integration settings, Then I see status but cannot connect.
+## Tenancy & permissions
+The mapping is the critical isolation point: created only by an admin of the target workspace through `state`.
+## Agent/API surface
+Installation requires a web session and Slack consent (human-only by design).
+## Out of scope
+Credential encryption and disconnect (INT-16b); Enterprise Grid org-wide install.
+## Test notes
+User cancels on Slack's consent; same admin installs twice; fewer scopes granted than requested.
+
+### INT-16b: Slack credentials encryption, disconnect, and revoke
+Size M · p0 · area:agents · Depends on: INT-16a · ADR 0014 · Release 2
+
+## User story
+As a workspace admin, I want Slack credentials encrypted at rest and fully removed on disconnect, so that a database leak does not expose bot tokens and disconnecting really ends access.
+## Acceptance criteria
+- [ ] AC1: Given an installation's bot token, When stored, Then it is encrypted with app-level AES-256-GCM envelope encryption using a versioned key held outside the database; plaintext never reaches the browser or logs.
+- [ ] AC2: Given a key rotation, When a new key version is active, Then existing credentials remain decryptable and are re-encrypted on next use or by a rotation job.
+- [ ] AC3: Given I disconnect, When confirmed in a web session, Then the token is revoked with Slack where possible, credentials are deleted, and inbound events for that team are rejected.
+- [ ] AC4: Given a database dump, When inspected, Then no plaintext token is present (test).
+## Tenancy & permissions
+Owners/admins only.
+## Agent/API surface
+Human-only (web session).
+## Out of scope
+A hardware security module or customer-managed keys.
+## Test notes
+Decrypt with a missing key version (fail closed); disconnect while events are in flight.
+### INT-17: Inbound verification and tenant routing (core + Slack signatures)
+Size M · p0 · area:agents · Depends on: INT-16b
+
+## User story
+As a workspace admin, I want every inbound chat request authenticated and routed only to the mapped workspace, so that forged or cross-tenant requests never touch my data.
+## Acceptance criteria
+- [ ] AC1: Given a Slack request, When received, Then the Slack adapter verifies the `v0` HMAC signature with the signing secret over the raw body using constant-time comparison, and rejects requests older than 5 minutes.
+- [ ] AC2: Given an invalid or missing signature, When received, Then 401 is returned and no core handler runs.
+- [ ] AC3: Given a verified request with a team id that has no active installation, When routed, Then it is rejected without revealing anything.
+- [ ] AC4: Given verified requests from two different connected teams, When processed concurrently, Then each runs only against its own mapped workspace (test).
+- [ ] AC5: Given a Slack interaction that requires a response within 3 s, When received, Then the adapter acknowledges immediately and the core processes asynchronously.
+- [ ] AC6: Given the Slack URL verification challenge, When received with a valid signature, Then it is answered.
+## Tenancy & permissions
+Routing key = verified (provider, external tenant) → installation → workspace. Payload-supplied workspace hints are ignored.
+## Agent/API surface
+None: transport plumbing.
+## Out of scope
+Retries semantics beyond idempotent handling of Slack's retry headers.
+## Test notes
+Body re-serialization breaking signatures; replayed request; Slack retry headers causing duplicate processing (dedupe).
+
+### INT-18: Chat account linking (core + Slack)
+Size M · p0 · area:agents · Depends on: INT-17, INT-01b
+
+## User story
+As a Slack user, I want to link my Slack account to my pm-hub account, so that what I do from Slack runs as me with my permissions.
+## Acceptance criteria
+- [ ] AC1: Given I am unlinked, When I use any pm-hub command, shortcut, or button in Slack, Then I get an ephemeral "Link your account" prompt and no action is performed.
+- [ ] AC2: Given I follow the link (single-use, short-lived, bound to installation + Slack user id), When I sign in to pm-hub, Then I confirm linking and the identity is stored.
+- [ ] AC3: Given I am not a member of the installation's mapped workspace, When I try to link, Then linking is refused.
+- [ ] AC4: Given a linked identity, When I act from Slack, Then actions run as my pm-hub user via a delegated session with `via` = Slack.
+- [ ] AC5: Given I unlink (in pm-hub settings or via `/pmhub unlink`), or I am removed from the workspace, When I next act in Slack, Then I am treated as unlinked.
+- [ ] AC6: Given a link URL is forwarded to and opened by another pm-hub user, When they confirm, Then the identity links only if the flow proves the Slack user (e.g. the prompt was ephemeral and the confirmation shows the Slack identity); test documents the chosen protection.
+## Tenancy & permissions
+One Slack user links to one pm-hub user per installation. Viewers can link; their actions are read-only.
+## Agent/API surface
+None: identity binding is human-only.
+## Out of scope
+Auto-linking by matching emails (proposed later, admin opt-in).
+## Test notes
+Linking two Slack users to one pm-hub user (allowed? proposed: no); deactivated Slack user.
+
+### INT-19: Uninstall, credential revocation, and deprovisioning
+Size S · p1 · area:agents · Depends on: INT-17, INT-18
+
+## User story
+As a workspace admin, I want pm-hub to react when the app is uninstalled or tokens are revoked from the chat side, so that stale connections never keep acting.
+## Acceptance criteria
+- [ ] AC1: Given Slack sends `app_uninstalled` or `tokens_revoked`, When verified, Then the installation is marked inactive, credentials deleted, and subscriptions paused.
+- [ ] AC2: Given an inactive installation, When any inbound request for it arrives, Then it is rejected.
+- [ ] AC3: Given an admin views settings, When the installation is inactive, Then a "Reconnect" action is shown.
+## Tenancy & permissions
+Affects only the mapped workspace.
+## Agent/API surface
+None.
+## Out of scope
+Data retention policies for linked identities beyond deletion on uninstall (proposed: delete).
+## Test notes
+Event for an unknown team; duplicate uninstall events.
+
+### INT-20: Search command (`/pmhub search`)
+Size S · p1 · area:agents · Depends on: INT-18, MVP-26
+
+## User story
+As an engineer in Slack, I want `/pmhub search <text>` to show matching issues privately, so that I can find work without leaving Slack.
+## Acceptance criteria
+- [ ] AC1: Given I am linked, When I run `/pmhub search login bug`, Then I get an ephemeral message with up to 10 results (key, title, state, link) from my mapped workspace via `issues.search`.
+- [ ] AC2: Given an exact key, When searched, Then that issue is first.
+- [ ] AC3: Given no results, When searched, Then a "no results" message is shown.
+- [ ] AC4: Given `/pmhub help` or an unknown subcommand, When run, Then usage help is shown (core command parsing).
+## Tenancy & permissions
+Results are only those my pm-hub user can read in the mapped workspace; ephemeral so others in the channel see nothing.
+## Agent/API surface
+Same op as MCP `search_issues`.
+## Out of scope
+Search across workspaces.
+## Test notes
+Unlinked user; special characters; very long query.
+
+### INT-21: Create command with modal (`/pmhub create`)
+Size M · p1 · area:agents · Depends on: INT-18, INT-02
+
+## User story
+As a team member in Slack, I want `/pmhub create [title]` to open a form and create an issue, so that I can capture work instantly.
+## Acceptance criteria
+- [ ] AC1: Given I am a linked writer, When I run `/pmhub create Fix login`, Then a modal opens prefilled with the title and lets me pick project, priority, assignee, and description.
+- [ ] AC2: Given I submit, When valid, Then the issue is created via `issues.create` as me with `via` = Slack, and I get a confirmation with key and link.
+- [ ] AC3: Given validation errors, When submitted, Then the modal shows field errors.
+- [ ] AC4: Given I am a linked viewer, When I run it, Then I get "You have view-only access" and no modal.
+- [ ] AC5: Given the project and assignee pickers, When opened, Then they list only the mapped workspace's projects and members.
+## Tenancy & permissions
+Writers only; all options from the mapped workspace.
+## Agent/API surface
+Same op as MCP `create_issue`.
+## Out of scope
+Templates; creating in another workspace.
+## Test notes
+Modal submitted after user was demoted; platform without modals (capability flag; fake adapter covers).
+
+### INT-22: Create issue from a message
+Size M · p1 · area:agents · Depends on: INT-21
+
+## User story
+As a product manager, I want a "Create issue" action on any Slack message that captures its text and a link back, so that reports become issues with their context.
+## Acceptance criteria
+- [ ] AC1: Given I am a linked writer, When I choose the "Create issue" message shortcut, Then the create modal opens with the title derived from the first line and the description containing the message text and its permalink.
+- [ ] AC2: Given I submit, When created, Then the issue description includes the permalink, and a confirmation is posted (ephemeral to me by default; thread reply optional per installation setting).
+- [ ] AC3: Given a message in a channel the bot cannot read, When the shortcut runs, Then it uses only the payload Slack provides and still works or explains what is missing.
+- [ ] AC4: Given message text containing markup or injection-like text, When stored, Then it is stored as plain text and rendered safely.
+## Tenancy & permissions
+Writers only. Message content enters only the mapped workspace.
+## Agent/API surface
+Same op as MCP `create_issue`; the core's create-from-message handler is provider-neutral.
+## Out of scope
+Attachments/files from the message.
+## Test notes
+Very long messages (truncate title at 500 chars); messages from bots; private channels and DMs.
+
+### INT-23: Link unfurls for issue keys and URLs
+Size M · p1 · area:agents · Depends on: INT-18
+
+## User story
+As a team member, I want pm-hub issue URLs (and keys, where the platform allows) shared in Slack to show a preview, so that everyone knows what an issue is.
+## Acceptance criteria
+- [ ] AC1: Given a pm-hub issue URL for the mapped workspace is posted by a linked user who can read it, When Slack sends the unfurl event, Then a preview shows key, title, state, priority, and assignee.
+- [ ] AC2: Given the poster is unlinked, not a member, or the URL belongs to another workspace, When unfurl is requested, Then no preview is produced.
+- [ ] AC3: Given the admin setting "Unfurls" is off, When a link is posted, Then no preview is produced.
+- [ ] AC4: Given the channel is shared with external organizations, When a link is posted, Then no preview is produced unless the admin enabled external unfurls (open question 10).
+- [ ] AC5: Given a bare key (`MOB-12`) in a message, When the adapter supports message events for keys, Then behavior follows AC1–AC4, resolving the key only in the mapped workspace; otherwise the capability flag disables it.
+## Tenancy & permissions
+Unfurls disclose data to the channel audience; gated by poster's read access, admin setting, and external-channel rule. Never cross-workspace.
+## Agent/API surface
+Same op as MCP `get_issue`.
+## Out of scope
+Previews for projects or cycles.
+## Test notes
+URL with another workspace's slug; deleted issue; title containing Slack mrkdwn injection (escaped).
+
+### INT-24: Chat notification delivery (consumer of the domain events outbox)
+Size M · p1 · area:platform · Depends on: MVP-35b, INT-15b
+
+## User story
+As a workspace admin, I want domain events reliably delivered to connected chat platforms, so that notifications are not lost or duplicated and never cross tenants.
+## Acceptance criteria
+- [ ] AC1: Given domain events from MVP-35a/MVP-35b (issue created, state/assignee/priority changed, commented, mentioned), When the chat consumer runs, Then each event is matched to subscriptions and linked users of the same workspace only.
+- [ ] AC2: Given delivery through a provider adapter, When a platform call fails transiently, Then it retries with backoff, and each delivery happens at most once per target (idempotency key).
+- [ ] AC3: Given a permanent platform error (e.g. channel archived), When delivering, Then the subscription is flagged and retries stop.
+- [ ] AC4: Given rendering, When an event is formatted, Then content is re-read under the subscription's disclosure rules (INT-25) rather than trusting stale payloads, and agent actors show their badge and on-behalf-of.
+## Tenancy & permissions
+The consumer cannot route an event to a subscription of another workspace (two-tenant test).
+## Agent/API surface
+Agent actions notify like human ones because events come from the service layer.
+## Out of scope
+Customer webhooks; email notifications.
+## Test notes
+Consumer crash mid-batch; event for a deleted issue; burst of 1,000 events.
+
+### INT-25: Channel subscriptions to project notifications
+Size M · p2 · area:agents · Depends on: INT-24, INT-18
+
+## User story
+As an eng manager, I want to subscribe a Slack channel to a project's events, so that my team sees changes where they talk.
+## Acceptance criteria
+- [ ] AC1: Given I am a linked owner/admin/member, When I run `/pmhub subscribe MOB [created,state,comments]` in a channel, Then a subscription is saved for that channel and project, and confirmed in-channel.
+- [ ] AC2: Given a subscribed event occurs, When delivered, Then the channel receives a message with key, title, change summary, actor (with `via`), and link.
+- [ ] AC3: Given `/pmhub subscriptions` and `/pmhub unsubscribe MOB`, When run, Then I can list and remove subscriptions for that channel.
+- [ ] AC4: Given I am a viewer, When I subscribe, Then it is refused (proposed; open question).
+- [ ] AC5: Given the channel is externally shared, When subscribing, Then I am warned and admin opt-in is required (same rule as INT-23).
+- [ ] AC6: Given a program target, When programs exist, Then subscribing to a program covers its projects (assumption: may land with Phase 3 if programs are absent).
+## Tenancy & permissions
+Only projects of the mapped workspace. Subscribing is a disclosure decision; creator recorded.
+## Agent/API surface
+Service ops `chatSubscriptions.create/list/delete` exist; not exposed as MCP tools in v1 (disclosure decisions stay human).
+## Out of scope
+Per-label or per-assignee filters.
+## Test notes
+Bot not in channel (prompt to invite); private channels; project deleted.
+
+### INT-26: Personal DMs for assignment, mentions, and comments
+Size M · p2 · area:agents · Depends on: INT-24, INT-18, MVP-37
+
+## User story
+As an engineer, I want a Slack DM when an issue is assigned to me, I am mentioned, or someone comments on an issue I'm assigned, so that I respond quickly.
+## Acceptance criteria
+- [ ] AC1: Given I am linked, When an issue is assigned to me by someone else (human or agent), Then I receive a DM with key, title, who assigned (with `via`), and link.
+- [ ] AC2: Given a comment by someone else on an issue assigned to me, or a mention of me (MVP-37), When posted, Then I receive a DM with an excerpt and link.
+- [ ] AC3: Given I turn DMs off in pm-hub settings, When events occur, Then no DMs are sent.
+- [ ] AC4: Given I assign an issue to myself, When saved, Then no DM is sent.
+- [ ] AC5: Given I am no longer a member, When events occur, Then no DMs are sent.
+## Tenancy & permissions
+Recipient must be a current member who can read the issue.
+## Agent/API surface
+None: delivery side effect.
+## Out of scope
+Digests.
+## Test notes
+Rapid reassign A→B→A; user linked in two workspaces' installations.
+
+### INT-27: Interactive actions: assign to me, change state, set priority
+Size M · p2 · area:agents · Depends on: INT-23, INT-25
+
+## User story
+As an engineer, I want buttons on pm-hub previews and notifications to assign to me, change state, or set priority, so that I can triage from Slack.
+## Acceptance criteria
+- [ ] AC1: Given an unfurl or notification message, When rendered for a platform supporting actions, Then it shows "Assign to me", a state select (project states), and a priority select.
+- [ ] AC2: Given a linked writer clicks an action, When processed, Then the change runs as **the clicking user** (not the poster) with `via` = Slack, and the message updates to the new values.
+- [ ] AC3: Given an unlinked user or viewer clicks, When processed, Then they get an ephemeral explanation and nothing changes.
+- [ ] AC4: Given a stale message (issue changed since posting), When an action runs, Then it applies to current data and the message refreshes.
+## Tenancy & permissions
+Clicker's permissions apply; mapped workspace only.
+## Agent/API surface
+Same op as MCP `update_issue`.
+## Out of scope
+Custom actions.
+## Test notes
+Double click; action payload tampering (verified + re-resolved server-side); deleted state.
+
+### INT-28: Thread reply → pm-hub comment sync
+Size M · p3 · area:agents · Depends on: INT-22, INT-24
+
+## User story
+As a team member, I want replies in the Slack thread of an issue-created message to appear as pm-hub comments, so that discussion is not split.
+## Acceptance criteria
+- [ ] AC1: Given an issue was created from a message with sync enabled, When a linked writer replies in that thread, Then a comment is added as them with `via` = Slack.
+- [ ] AC2: Given an unlinked user replies, When processed, Then no comment is created (proposed; alternative is attributed to the bot, open question).
+- [ ] AC3: Given the platform lacks threads, When configured, Then sync is unavailable (capability flag).
+## Tenancy & permissions
+Mapped workspace only; writer permissions of the replier.
+## Agent/API surface
+Same op as MCP `add_comment`.
+## Out of scope
+Edits/deletes sync.
+## Test notes
+Loop prevention with INT-29; bot messages ignored.
+
+### INT-29: pm-hub comment → chat thread sync
+Size M · p3 · area:agents · Depends on: INT-28
+
+## User story
+As a team member, I want pm-hub comments posted into the linked Slack thread, so that people in Slack stay in the loop.
+## Acceptance criteria
+- [ ] AC1: Given a synced issue, When a comment is added in pm-hub (not originating from that thread), Then it is posted to the thread with author and `via`.
+- [ ] AC2: Given a comment originated from the thread, When processed, Then it is not echoed back.
+- [ ] AC3: Given the thread's channel is externally shared and admin has not opted in, When a comment is added, Then nothing is posted.
+## Tenancy & permissions
+Disclosure to the thread audience is governed by the installation's settings.
+## Agent/API surface
+Side effect of `comments.create`.
+## Out of scope
+Rich formatting parity.
+## Test notes
+Deleted thread; archived channel.
+
+### INT-30: Dropped from Release 2
+"Ask pm-hub" in chat (Claude-powered, read-only) is dropped from Release 2 by the architect review; it may return in a later phase on top of the AI-01 runtime and the INT-15b core.

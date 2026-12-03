@@ -1,6 +1,7 @@
 # 0002. Multi-tenancy via workspace_id + Postgres RLS
 
 - Status: Accepted (2026-12-02)
+- Amended by [0016](0016-tenant-write-guards.md) (tenant write guards: immutability, guard-trigger order, default privileges)
 
 ## Context
 pm-hub is multi-tenant SaaS. Customers' roadmaps and issues are commercially
