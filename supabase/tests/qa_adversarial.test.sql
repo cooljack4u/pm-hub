@@ -689,3 +689,143 @@ select dblink_disconnect('qa1');
 select dblink_disconnect('qa2');
 select tests.assert_eq((select count(*) > 0 from public.workspace_members where workspace_id = tests.id('duo_ws') and role = 'owner'),
   true, 'FINDING F3: two owners demoting each other concurrently cannot leave the workspace ownerless');
+
+-- ============================================================== QA re-run
+-- Repair loop 1 re-run (#3): attempts to bypass the role-based trust boundary
+-- (current_user in 'authenticated','anon') added by migration 20261202000300.
+-- Everything here is expected to PASS; each case would fail if the matching
+-- production guard were removed or weakened.
+
+-- Production shape: the connection user ("authenticator") is NOT a superuser and
+-- only holds the client roles, so SET ROLE / SET SESSION AUTHORIZATION limits
+-- are the real ones. (Plain `set role` as the superuser test session proves nothing.)
+do $$ begin
+  if not exists (select 1 from pg_roles where rolname = 'qa_authenticator') then create role qa_authenticator nologin; end if;
+end $$;
+grant authenticated to qa_authenticator;
+grant anon to qa_authenticator;
+
+create function tests.qa_pgrst(uid uuid) returns void language plpgsql as $$
+begin
+  execute 'set session authorization qa_authenticator';
+  perform set_config('request.jwt.claim.sub', uid::text, false);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', uid, 'role', 'authenticated')::text, false);
+  execute 'set role authenticated';
+end $$;
+create function tests.qa_pgrst_end() returns void language plpgsql as $$
+begin
+  execute 'reset role';
+  execute 'reset session authorization';
+  perform set_config('request.jwt.claim.sub', '', false);
+  perform set_config('request.jwt.claims', '', false);
+end $$;
+-- The session user is now the connection role: it needs access to the helpers.
+grant usage on schema tests to qa_authenticator;
+grant execute on all functions in schema tests to qa_authenticator, authenticated, anon;
+-- (tests.qa_pgrst itself is run as the superuser before switching.)
+
+-- R1. A client cannot become any non-client role. (SET SESSION AUTHORIZATION is not
+-- testable here: it is judged against the harness superuser connection, not the role.)
+select tests.qa_pgrst(tests.id('trent'));
+select tests.qa_assert_denied($$set role postgres$$, array['42501'], 'R1: authenticated cannot SET ROLE postgres');
+select tests.qa_assert_denied($$set role service_role$$, array['42501'], 'R1: authenticated cannot SET ROLE service_role');
+select tests.qa_assert_denied($$create role qa_evil superuser$$, array['42501'], 'R1: client cannot create roles');
+select tests.qa_assert_denied($$grant postgres to authenticated$$, array['42501'], 'R1: client cannot grant itself role membership');
+select tests.qa_assert_denied($$set session_replication_role = replica$$, array['42501'], 'R1: client cannot disable triggers via session_replication_role');
+select tests.qa_assert_denied($$alter table public.profiles disable trigger all$$, array['42501'], 'R1: client cannot disable guard triggers');
+select tests.qa_assert_denied($$drop trigger profiles_zz_client_readonly on public.profiles$$, array['42501'], 'R1: client cannot drop guard triggers');
+select tests.qa_assert_denied($$create or replace function public.forbid_client_column_changes() returns trigger language plpgsql as 'begin return new; end'$$,
+  array['42501'], 'R1: client cannot replace the guard function');
+select tests.qa_assert_denied($$create function public.qa_evil() returns int language sql as 'select 1'$$, array['42501'], 'R1: client cannot create functions in public');
+select tests.qa_assert_denied($$select public.forbid_client_column_changes()$$, array['42501'], 'R1: guard trigger functions are not callable');
+select tests.qa_assert_denied($$select public.workspace_members_keep_owner()$$, array['42501'], 'R1: keep-owner trigger function is not callable');
+select tests.qa_pgrst_end();
+
+-- R2. Client-made objects that RUN AS the client stay untrusted: a temp
+-- SECURITY DEFINER function (definer = the client), a temp view, a nested chain.
+select tests.qa_pgrst(tests.id('trent'));
+create function pg_temp.qa_def() returns void language plpgsql security definer as $$
+begin
+  update public.profiles set email = 'definer@evil.test' where id = auth.uid();
+end $$;
+select tests.qa_assert_denied($$select pg_temp.qa_def()$$, array['23514'], 'R2: client-owned SECURITY DEFINER function cannot change profiles.email');
+create temp view qa_pv as select * from public.profiles;
+select tests.qa_assert_denied($$update qa_pv set email = 'view@evil.test' where id = auth.uid()$$, array['23514'],
+  'R2: updating profiles.email through a temp view is rejected');
+create temp view qa_pv2 with (security_invoker = true) as select * from public.projects;
+select tests.qa_assert_denied($$update qa_pv2 set issue_counter = 0 where id = tests.id('acme_project')$$, array['23514'],
+  'R2: updating issue_counter through a security_invoker temp view is rejected');
+create temp table qa_t2 (x int);
+create function pg_temp.qa_inner() returns trigger language plpgsql as $$
+begin
+  update public.issues set reporter_id = null where id = tests.id('acme_i1');
+  return new;
+end $$;
+create function pg_temp.qa_outer() returns trigger language plpgsql as $$
+begin insert into qa_t2 values (2); return new; end $$;
+create temp table qa_t1 (x int);
+create trigger qa_inner_trg after insert on qa_t2 for each row execute function pg_temp.qa_inner();
+create trigger qa_outer_trg after insert on qa_t1 for each row execute function pg_temp.qa_outer();
+select tests.qa_assert_denied($$insert into qa_t1 values (1)$$, array['23514'], 'R2: depth-3 client trigger chain cannot clear reporter_id');
+select tests.qa_pgrst_end();
+select tests.assert_eq((select email from public.profiles where id = tests.id('trent')), 'trent@t.test', 'R2: email unchanged');
+select tests.assert_eq((select reporter_id from public.issues where id = tests.id('acme_i1')), tests.id('alice'), 'R2: reporter_id unchanged');
+
+-- R3. Legit SECURITY DEFINER entry point create_workspace: attribution is
+-- written once and cannot be erased or reassigned afterwards by the creator.
+select tests.qa_pgrst(tests.id('trent'));
+select slug from public.create_workspace('QA Re-run', 'qa-rerun');
+select tests.qa_assert_denied($$update public.workspaces set created_by = null where slug = 'qa-rerun'$$, array['23514', '42501'],
+  'R3: creator/owner cannot null workspaces.created_by');
+select tests.qa_assert_denied($$update public.workspaces set created_by = tests.id('erin') where slug = 'qa-rerun'$$, array['23514', '42501'],
+  'R3: creator/owner cannot reassign workspaces.created_by');
+select tests.qa_assert_denied($$update public.workspaces set name = 'x', created_by = null where slug = 'qa-rerun'$$, array['23514', '42501'],
+  'R3: nulling created_by cannot hide inside a multi-column update');
+select tests.qa_pgrst_end();
+select tests.assert_eq((select created_by from public.workspaces where slug = 'qa-rerun'), tests.id('trent'), 'R3: created_by intact');
+
+-- R4. INSERT / ON CONFLICT paths onto protected columns.
+select tests.qa_pgrst(tests.id('trent'));
+-- project insert cannot preload the counter; numbering still starts at 1
+insert into public.projects (id, workspace_id, key, name, issue_counter)
+  values ('00000000-0000-0000-0000-0000000000a1', tests.id('acme'), 'QAR', 'QA rerun', 999);
+select tests.assert_eq((select issue_counter from public.projects where id = '00000000-0000-0000-0000-0000000000a1'), 0, 'R4: project INSERT cannot preload issue_counter');
+insert into public.issues (project_id, title) values ('00000000-0000-0000-0000-0000000000a1', 'first');
+select tests.assert_eq((select number from public.issues where project_id = '00000000-0000-0000-0000-0000000000a1'), 1, 'R4: first issue is number 1');
+-- ON CONFLICT DO UPDATE on the counter, the email and the reporter
+select tests.qa_assert_denied($$insert into public.projects (id, workspace_id, key, name)
+  values (tests.id('acme_project'), tests.id('acme'), 'APP', 'App')
+  on conflict (id) do update set issue_counter = 0$$, array['23514', '42501'], 'R4: upsert cannot reset issue_counter');
+select tests.qa_assert_denied($$insert into public.profiles (id, email) values (auth.uid(), 'upsert@evil.test')
+  on conflict (id) do update set email = excluded.email$$, array['23514', '42501'], 'R4: profile upsert cannot change email');
+select tests.qa_assert_denied($$insert into public.profiles (id, email) values (gen_random_uuid(), 'new@evil.test')$$, array['42501'],
+  'R4: client cannot INSERT profiles at all');
+select tests.qa_assert_denied($$insert into public.issues (id, project_id, title, reporter_id)
+  values (tests.id('acme_i1'), tests.id('acme_project'), 't', null)
+  on conflict (id) do update set reporter_id = excluded.reporter_id$$, array['23514', '42501'], 'R4: issue upsert cannot clear reporter_id');
+-- forged reporter on INSERT is overwritten with the caller
+insert into public.issues (id, project_id, title, reporter_id)
+  values ('00000000-0000-0000-0000-0000000000a2', tests.id('acme_project'), 'forged', tests.id('alice'));
+select tests.assert_eq((select reporter_id from public.issues where id = '00000000-0000-0000-0000-0000000000a2'), tests.id('trent'), 'R4: forged reporter_id on INSERT is replaced by caller');
+select tests.qa_pgrst_end();
+select tests.assert_eq((select issue_counter > 0 from public.projects where id = tests.id('acme_project')), true, 'R4: acme counter intact');
+select tests.assert_eq((select email from public.profiles where id = tests.id('trent')), 'trent@t.test', 'R4: email intact');
+
+-- R5. Non-client roles are trusted to clear (FK SET NULL) but NOT to reassign.
+-- service_role is not client-reachable (needs the service key); this documents it.
+grant usage on schema tests to service_role;
+grant execute on all functions in schema tests to service_role;
+set role service_role;
+select tests.qa_assert_denied($$update public.issues set reporter_id = tests.id('erin') where id = tests.id('acme_i1')$$, array['23514'],
+  'R5: even a trusted role cannot reassign a non-null attribution column');
+reset role;
+
+-- R6. Legitimate role-based exemptions still work end to end after the attacks.
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000b1', 'newbie@t.test');
+select tests.assert_eq((select email from public.profiles where id = '00000000-0000-0000-0000-0000000000b1'), 'newbie@t.test', 'R6: signup trigger populates profile email');
+delete from auth.users where id = tests.id('erin');
+select tests.assert_eq((select count(*) from public.comments where id = tests.id('acme_comment') and author_id is null), 1::bigint, 'R6: user deletion nulls comment attribution');
+
+-- Roles are cluster-wide: clean up so reruns and other test files see no leftovers.
+drop owned by qa_authenticator;
+drop role qa_authenticator;
