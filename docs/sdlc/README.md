@@ -73,7 +73,7 @@ of scope, test notes, size ≤ 2 days, dependencies identified.
 | Committed migrations are immutable | `.claude/hooks/guard-files.sh` |
 | Agents never write `.env*` (except `.env.example`) | `guard-files.sh` + settings deny |
 | Lint, types, unit, RLS, build green before merge | `.github/workflows/ci.yml` |
-| Independent AI review on every PR | `.github/workflows/claude-review.yml` |
+| Independent AI review when a PR opens (re-run with `@claude review`) | `.github/workflows/claude-review.yml` |
 
 ## Escalate to a human immediately when
 ACs are ambiguous; the change touches RLS/auth/billing/AI permissions beyond the
@@ -87,7 +87,8 @@ bug twice, change the agent file or add a hook or test. Record the change in the
 PR description under "Process change".
 
 ## Enabling Claude in GitHub Actions
-`.github/workflows/claude-review.yml` reviews every non-draft PR, and
+`.github/workflows/claude-review.yml` reviews a PR once, when it is opened or marked ready
+(not on every push; comment `@claude review` for a re-review), and
 `.github/workflows/claude.yml` answers `@claude` mentions from owners and collaborators.
 Both need ONE repository secret (Settings → Secrets and variables → Actions):
 

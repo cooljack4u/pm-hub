@@ -7,7 +7,9 @@ name: Claude PR review
 
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review]
+    # Not on every push (synchronize): keeps cost and plan usage low.
+    # For a fresh review after changes, comment "@claude review" (claude.yml).
+    types: [opened, ready_for_review]
 
 permissions:
   contents: read
