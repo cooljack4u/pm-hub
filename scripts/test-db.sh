@@ -25,7 +25,9 @@ psql_q() { psql -v ON_ERROR_STOP=1 -q -X "$@"; }
 
 run_file() {
   local file="$1"
-  psql_q "$TEST_URL" -f "$file" 2>&1 | sed -n 's/^psql:[^ ]* NOTICE:  /  /p; /ERROR\|FAIL/p'
+  # The admin DSN reaches the test session as a GUC (never printed) so tests that
+  # open extra superuser connections via dblink work over sockets and TCP alike.
+  PGOPTIONS="-c test.admin_dsn=$TEST_URL" psql_q "$TEST_URL" -f "$file" 2>&1 | sed -n 's/^psql:[^ ]* NOTICE:  /  /p; /ERROR\|FAIL/p'
   return "${PIPESTATUS[0]}"
 }
 

@@ -629,7 +629,8 @@ begin
   return new;
 end $$;
 create trigger qa_reset after insert on qa_tt for each row execute function pg_temp.qa_reset();
-insert into qa_tt values (1);
+select tests.qa_assert_denied($$insert into qa_tt values (1)$$, array['23514'],
+  'FINDING F1: the client-made temp trigger is rejected by the role check');
 select tests.logout();
 select tests.assert_eq((select email from public.profiles where id = tests.id('trent')), 'trent@t.test',
   'FINDING F1: profiles.email survives a depth-2 update from a client-made temp trigger');
@@ -651,11 +652,11 @@ select tests.logout();
 -- F3. Last-owner rule is a write-skew race. The deferred check reads a snapshot
 -- that cannot see the other transaction's uncommitted demotion, so two owners
 -- demoting each other concurrently both pass and the workspace ends ownerless.
-create extension dblink;
-select dblink_connect('qa1', format('dbname=%s host=%s port=%s user=postgres', current_database(),
-  split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port')));
-select dblink_connect('qa2', format('dbname=%s host=%s port=%s user=postgres', current_database(),
-  split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port')));
+create extension if not exists dblink;
+-- Admin connection string comes from scripts/test-db.sh (PGOPTIONS -c test.admin_dsn=...),
+-- so this works over a unix socket locally and over TCP with a password in CI.
+select dblink_connect('qa1', current_setting('test.admin_dsn'));
+select dblink_connect('qa2', current_setting('test.admin_dsn'));
 select dblink_exec('qa1', 'begin');
 select dblink_exec('qa1', 'set role authenticated');
 select dblink_exec('qa1', format('set request.jwt.claim.sub = %L', tests.id('duo1')));
@@ -667,9 +668,23 @@ select dblink_exec('qa2', 'set role authenticated');
 select dblink_exec('qa2', format('set request.jwt.claim.sub = %L', tests.id('duo2')));
 select dblink_exec('qa2', format($q$update public.workspace_members set role = 'member' where workspace_id = %L and user_id = %L$q$,
   tests.id('duo_ws'), tests.id('duo1')));
-select dblink_exec('qa2', 'set constraints all immediate');     -- duo2's check: duo2 still invisible-demoted, sees duo2 as owner, passes
-select dblink_exec('qa2', 'commit');
+-- duo2's check runs asynchronously: with the per-workspace lock it must wait for qa1
+-- (a synchronous call here would deadlock this single test session against itself).
+select dblink_send_query('qa2', 'set constraints all immediate');
+select pg_sleep(0.5);
 select dblink_exec('qa1', 'commit');
+do $$
+begin
+  perform * from dblink_get_result('qa2') as t(r text);
+  raise exception 'FAIL: FINDING F3: second concurrent demotion was not rejected';
+exception when others then
+  -- dblink re-raises remote errors under its own SQLSTATE, so match on the message.
+  if sqlerrm like '%a workspace must keep at least one owner%' then
+    raise notice 'ok - FINDING F3: second concurrent demotion is rejected after the lock wait';
+  else
+    raise;
+  end if;
+end $$;
 select dblink_disconnect('qa1');
 select dblink_disconnect('qa2');
 select tests.assert_eq((select count(*) > 0 from public.workspace_members where workspace_id = tests.id('duo_ws') and role = 'owner'),

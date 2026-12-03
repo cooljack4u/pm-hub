@@ -29,8 +29,10 @@ they are recorded here.
 2. **Guard functions** (`plpgsql`, `set search_path = public`, not SECURITY
    DEFINER, column names via `TG_ARGV`, compare values with `is distinct from`,
    raise `23514`): `forbid_workspace_change()`, `forbid_column_changes(cols...)`,
-   `forbid_column_reassignment(cols...)` (allows clearing to NULL so FK
-   `ON DELETE SET NULL` still works). Triggers are `BEFORE UPDATE ... FOR EACH ROW`
+   `forbid_column_reassignment(cols...)` (clearing to NULL is allowed only when
+   `current_user` is not a client role, so FK `ON DELETE SET NULL` actions, which
+   run as the table owner, still work but a client UPDATE cannot erase
+   attribution). Triggers are `BEFORE UPDATE ... FOR EACH ROW`
    with **no `UPDATE OF` list**, so full-row client payloads with unchanged
    values still succeed.
 3. **Trigger naming and order.** Postgres fires same-event BEFORE ROW triggers
@@ -57,9 +59,10 @@ they are recorded here.
    (`_zz_person_members`, BEFORE INSERT OR UPDATE): on insert, or when the value
    changes to non-null, the user must be a member of `new.workspace_id`, else
    `23514`. Stale values are not re-checked on unrelated edits.
-   **Membership-oracle rule:** if the caller is authenticated and not a member
-   of the target workspace, the trigger returns without checking and lets RLS
-   reject with `42501`. A definer trigger must never let a non-member tell
+   **Membership-oracle rule:** if the caller is authenticated and cannot write to
+   the target workspace (`can_write_workspace` is false, which covers outsiders
+   and viewers), the trigger returns without checking and lets RLS reject with
+   `42501`. A definer trigger must never let a non-member tell
    "member" from "non-member" by error code.
 7. **Forced actor columns.** Attribution columns (`reporter_id`, `author_id`,
    `actor_id`, `created_by`) are set to `auth.uid()` on insert (by trigger or by
@@ -67,16 +70,28 @@ they are recorded here.
 8. **Trigger-only columns** (counters, synced fields such as
    `projects.issue_counter`, `profiles.email`) use
    `forbid_client_column_changes()`, which raises `23514` when the column
-   changes and `pg_trigger_depth() <= 1`; trusted triggers write at depth 2 or
-   more. Insert-time values are forced by a BEFORE INSERT trigger. Clients
-   cannot create triggers (TRIGGER privilege revoked, no CREATE on `public`),
-   so the depth check is a sound trust boundary.
+   changes and `current_user` is a client role (`authenticated` or `anon`).
+   The trust boundary is the **executing role**, not trigger depth: trusted
+   writers are SECURITY DEFINER functions (`issues_before_write`,
+   `handle_new_user`), which run as their owner. `pg_trigger_depth()` was
+   rejected because it is forgeable: any client may create a TEMP table with a
+   trigger whose function lives in `pg_temp` and issue the UPDATE from there at
+   depth 2, but that function still runs as the client. The check is inlined
+   (no helper call: clients have no EXECUTE on public functions). Any new
+   trusted writer of such a column must be SECURITY DEFINER. Insert-time values
+   are forced by a BEFORE INSERT trigger. `TEMP` is deliberately not revoked
+   (Supabase compatibility); nothing in the design depends on clients being
+   unable to create triggers on their own temp tables.
 9. **Ownership invariants** use a **deferred** constraint trigger
    (`workspace_members_keep_owner`, `deferrable initially deferred`, SECURITY
    DEFINER) that raises `23514` if a transaction ends with a live workspace and
    zero owners. Deferred so multi-statement transfers are judged on the final
    state; definer so the check still sees the workspace after the caller's own
-   row is gone. Workspace deletion is exempt; deleting a sole owner's auth user
+   row is gone. The check first takes `SELECT ... FOR UPDATE` on the workspace
+   row and only then re-counts owners, which serializes concurrent checks per
+   workspace and closes a write-skew race (two owners demoting each other
+   concurrently both saw the other as owner). If the workspace row is gone, no
+   row is locked and the check is skipped. Workspace deletion is exempt; deleting a sole owner's auth user
    is blocked (strict, per Gate 1 Q1). Admins cannot grant, change or remove
    owner rows.
 10. **Default privileges.** `authenticated` and `anon` have no `TRUNCATE`
