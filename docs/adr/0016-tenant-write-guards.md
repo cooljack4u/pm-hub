@@ -74,7 +74,8 @@ they are recorded here.
    The trust boundary is the **executing role**, not trigger depth: trusted
    writers are SECURITY DEFINER functions (`issues_before_write`,
    `handle_new_user`), which run as their owner. `pg_trigger_depth()` was
-   rejected because it is forgeable: any client may create a TEMP table with a
+   rejected (the header comment in migration 20261202000200 still describes that
+   model; it is superseded by 20261202000300 and this ADR) because it is forgeable: any client may create a TEMP table with a
    trigger whose function lives in `pg_temp` and issue the UPDATE from there at
    depth 2, but that function still runs as the client. The check is inlined
    (no helper call: clients have no EXECUTE on public functions). Any new
@@ -87,11 +88,15 @@ they are recorded here.
    DEFINER) that raises `23514` if a transaction ends with a live workspace and
    zero owners. Deferred so multi-statement transfers are judged on the final
    state; definer so the check still sees the workspace after the caller's own
-   row is gone. The check first takes `SELECT ... FOR UPDATE` on the workspace
+   row is gone. The check first takes `SELECT ... FOR NO KEY UPDATE` on the workspace
    row and only then re-counts owners, which serializes concurrent checks per
    workspace and closes a write-skew race (two owners demoting each other
    concurrently both saw the other as owner). If the workspace row is gone, no
-   row is locked and the check is skipped. Workspace deletion is exempt; deleting a sole owner's auth user
+   row is locked and the check is skipped. `FOR NO KEY UPDATE` (migration
+   20261202000400) still self-conflicts, so checks serialize, but it does not
+   conflict with the `FOR KEY SHARE` locks child inserts take via foreign keys.
+   The check **assumes READ COMMITTED**: the re-count after the lock needs a fresh
+   snapshot. Clients cannot change the isolation level through PostgREST. Workspace deletion is exempt; deleting a sole owner's auth user
    is blocked (strict, per Gate 1 Q1). Admins cannot grant, change or remove
    owner rows.
 10. **Default privileges.** `authenticated` and `anon` have no `TRUNCATE`
@@ -101,6 +106,14 @@ they are recorded here.
     trigger functions get no `EXECUTE` grant (it is checked only at
     `CREATE TRIGGER`). Every new RPC migration must `grant execute ... to
     authenticated` explicitly.
+    **Sequences:** `authenticated` and `anon` have no privileges on any sequence in
+    `public`, now and by default (Supabase grants ALL by default; migration
+    20261202000400 revokes it). A client `setval`/`last_value` on
+    `issue_activity_id_seq` would break or leak volume across tenants. Triggers that
+    call `nextval` are definer or owner-run and need no client grant. Also: nobody
+    but the migration role has `CREATE` on schema `public`, and every SECURITY
+    DEFINER function in `public` uses `set search_path = public, pg_temp` (pg_temp
+    last); new definer functions must do the same.
 
 ## Alternatives
 - **RLS-only (stricter WITH CHECK):** cannot stop a user who can write in both
@@ -154,3 +167,10 @@ they are recorded here.
   - a user with write access in **two workspaces** cannot move a row between
     them (directly or via re-derivation);
   - anon has no access.
+
+## Security follow-ups (out of scope of #3; do not lose)
+- M1: `members_insert` lets an owner/admin add any user id and read their email. Target: invitations story.
+- M2: the trust boundary is a deny-list of client roles (`authenticated`, `anon`); switch to an allow-list before custom roles exist. Target: INT-01a.
+- M3: `check_person_columns` skip logic inside future SECURITY DEFINER RPCs. Target: first story adding a definer RPC that writes person columns.
+- L2: error-code oracles (e.g. 23503 vs 42501) in definer triggers on INSERT. Target: separate error-code review story.
+- `created_at` is forgeable by clients on insert. Target: the audit/timestamps hardening story.
