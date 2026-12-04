@@ -9,6 +9,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Project bootstrap: Next.js 16 app, Supabase core multi-tenant schema with RLS,
   database test harness, CI, and the agentic SDLC scaffolding (#1).
 - Discovery PRDs for the initial product areas (#2).
+- Supabase clients and session refresh via `proxy.ts` (#13, MVP-01):
+  - User-scoped server, browser, and proxy clients, with zod-validated public env
+    that fails fast at boot. No service-role client exists.
+  - `proxy.ts` refreshes the session on every matched request and forwards the
+    new cookies to the render. Anonymous visitors to protected paths are
+    redirected to `/sign-in?next=...` through an open-redirect-safe path check.
+    Bearer requests to `/api` and `/mcp` pass through, and fallback handlers
+    return JSON 401/404.
+  - Guards: lint and a text scan ban service-role references in `src/`, and
+    shared caches cannot import session code. The app refuses to boot if a
+    service-role or secret key is in the web runtime env.
+- Docs: recorded the 2026-12-04 MVP decisions and a backlog index (#8), and
+  amended decision Q4 to keep owner/admin direct member adds (#44).
 
 ### Security
 - Hardened tenant isolation and write integrity in Postgres (#3, SEC-01), via four
