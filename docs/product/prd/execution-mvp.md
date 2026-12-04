@@ -159,7 +159,7 @@ The original scope said "keyboard-first navigation". Deferring the palette and s
 1. Defer the command palette, keyboard shortcuts, filters UI, and project edit UI to Phase 1.5? *Recommend: yes.*
 2. Is M1 via a personal token + MCP (Claude Code or the Claude API) acceptable, with the Claude.ai OAuth connector as M2? Keep REST out of Phase 1? *Recommend: yes to both.*
 3. Project delete owner/admin only; no issue delete in Phase 1 (cancel instead); project keys immutable; removed members stay as assignees shown as "Former member"? *Recommend: yes to all.*
-4. Invitations: send by copy-link plus a transactional email provider behind config, rather than Supabase `inviteUserByEmail` (which needs the service role)? Also remove admins' ability to add existing users directly without an invitation? *Recommend: yes and yes.*
+4. Invitations: send by copy-link plus a transactional email provider behind config, rather than Supabase `inviteUserByEmail` (which needs the service role)? Also remove admins' ability to add existing users directly without an invitation? *Recommend: yes and yes.* **Amended 2026-12-04:** first part accepted; second part rejected. Owners/admins keep adding existing users directly (as built in #3).
 
 **Agents and security**
 5. Agent members may hold only member or viewer roles, may not create workspaces in the MVP, and seat counting waits for Phase 5? *Recommend: yes.*
