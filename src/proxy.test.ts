@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import { NextRequest, type NextResponse } from "next/server";
@@ -248,6 +250,33 @@ describe("proxy matcher", () => {
       "/.well-known/x",
     ]) {
       expect(matches(url), url).toBe(true);
+    }
+  });
+
+  it("matches dotted dynamic paths under /w, /api and /mcp", () => {
+    for (const url of [
+      "/w/acme/report.txt",
+      "/w/acme/x.js",
+      "/w/acme.css",
+      "/w/acme/logo.png",
+      "/api/x.js",
+      "/api/export.csv",
+      "/api/a.svg",
+      "/mcp/x.json",
+      "/mcp/tool.js",
+      "/something.css",
+      "/next.svg/extra",
+    ]) {
+      expect(matches(url), url).toBe(true);
+    }
+  });
+
+  it("excludes every real file in /public and the _next asset tree", () => {
+    const files = readdirSync(path.resolve(__dirname, "../public"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) expect(matches(`/${f}`), f).toBe(false);
+    for (const url of ["/_next/static/chunks/a.js", "/_next/static/media/f.woff2"]) {
+      expect(matches(url), url).toBe(false);
     }
   });
 

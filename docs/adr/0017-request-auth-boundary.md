@@ -46,8 +46,10 @@ users.
    - When an `Authorization` header is present it is authoritative over cookies.
    - Credentials are verified in handlers (INT-01b), never in the proxy. Until
      then, bearers fail closed.
-4. **The matcher excludes** static assets, `_next/`, and `auth/` (auth
-   callbacks). Anything under an excluded path authenticates in its own handler.
+4. **The matcher excludes** `_next/`, `auth/` (auth callbacks), and an explicit
+   list of top-level public files (`favicon.ico`, `robots.txt`, `sitemap.xml`,
+   and the files in `/public`). It does not exclude by file extension, so dotted
+   dynamic paths such as `/w/acme/report.txt` or `/api/x.js` stay protected. Anything under an excluded path authenticates in its own handler.
 5. **Session reads stay out of shared caches.**
    - The user is resolved only by request-time getters: the server client
      factory (`cookies()`) and the React-`cache()` DAL.
