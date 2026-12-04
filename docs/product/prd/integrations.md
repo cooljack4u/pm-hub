@@ -190,7 +190,7 @@ service layer, or the schema**. Concretely:
 | Chat platform 3-second acknowledgement limits (Slack) vs slow operations. | Acknowledge immediately, do work async (INT-17, INT-24). |
 
 ## 10. Open questions
-The consolidated, prioritized list with recommendations is in `execution-mvp.md` section 11 (questions 2, 6–9, 12 apply here).
+The consolidated decisions are in `execution-mvp.md` section 11 (questions 2, 6–9, 12 apply here; all decided 2026-12-04).
 Items specific to this PRD that remain for later decision:
 1. **Can Claude's own Slack app use custom (remote MCP) connectors such as pm-hub's?** Unknown; we do not assert either way, and nothing in the plan depends on it.
 2. Scopes beyond `read` / `read+write` (e.g. per-resource) — revisit after M2 usage data.

@@ -149,10 +149,10 @@ or fine-tune any model.
 | Latency degrades the "default path" experience. | Streaming preview; timeouts with graceful fallback. |
 | Instruction drift across versions. | Immutable versions, eval gate, version recorded per invocation. |
 
-## 13. Open questions
-Cross-cutting questions are consolidated, with recommendations, in `execution-mvp.md` section 11. Question 11 there covers
+## 13. Decisions and open questions
+Cross-cutting decisions are consolidated in `execution-mvp.md` section 11 (all decided 2026-12-04). Question 11 there covers
 whether workspace content goes to the Claude API by default or only after admin opt-in, zero data retention, and prompt retention.
-Assistant-specific items, with recommendations:
+Assistant-specific items. **Decided 2026-12-04:** the human accepted every recommendation (1–5); each *Recommend* line is now the decision.
 1. Who can mark items exemplary? *Recommend: any writer nominates; admins curate.*
 2. Ship a vendor-written default example set (not from customers) for workspaces with no exemplars? *Recommend: yes, small and synthetic.*
 3. Run "Review with agent" automatically on save (suggest-only)? *Recommend: not in the MVP; revisit with the acceptance data.*

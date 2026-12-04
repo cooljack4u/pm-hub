@@ -151,7 +151,10 @@ The original scope said "keyboard-first navigation". Deferring the palette and s
 | MVP size (65 stories across three PRDs). | Milestones M1/M2; parallel tracks; explicit cut list (section 6). |
 | Next.js 16 API differences; per-user caching of tenant data. | Read bundled docs; ACs in MVP-01/05. |
 
-## 11. Open questions for the human (consolidated across all three PRDs, with recommendations)
+## 11. Decisions (consolidated across all three PRDs)
+> **Decided 2026-12-04:** the human accepted every recommendation below (1–12). Each *Recommend* line is now the decision.
+> Changing one needs a new human decision recorded here.
+
 **Product**
 1. Defer the command palette, keyboard shortcuts, filters UI, and project edit UI to Phase 1.5? *Recommend: yes.*
 2. Is M1 via a personal token + MCP (Claude Code or the Claude API) acceptable, with the Claude.ai OAuth connector as M2? Keep REST out of Phase 1? *Recommend: yes to both.*
