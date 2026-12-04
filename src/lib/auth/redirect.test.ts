@@ -56,3 +56,44 @@ describe("signInUrl", () => {
     expect(signInUrl(mk("//evil.com")).origin).toBe("http://localhost:3000");
   });
 });
+
+describe("safeNextPath adversarial", () => {
+  it.each([
+    ["/%2F%2Fevil.com"], // stays an encoded path on our origin; must never decode into //
+    ["/%5Cevil.com"],
+    ["/w/acme?next=//evil.com"],
+    ["/∕evil.com"],
+    ["/／evil.com"],
+  ])("never yields an off-origin or protocol-relative target: %j", (raw) => {
+    const out = safeNextPath(raw);
+    if (out !== null) {
+      expect(out.startsWith("/")).toBe(true);
+      expect(out.startsWith("//")).toBe(false);
+      expect(new URL(out, "http://app.test").origin).toBe("http://app.test");
+    }
+  });
+
+  it.each([
+    [" /w/acme"],
+    ["HTTPS://evil.com"],
+    ["JaVaScRiPt:alert(1)"],
+    ["\u0000/evil"],
+    ["/\r\n/evil.com"],
+    ["/\u007f/evil.com"],
+    ["/auth"],
+    ["/auth/confirm?x=1"],
+    ["/sign-in#x"],
+    ["/sign-up?next=/w"],
+  ])("rejects %j", (raw) => {
+    expect(safeNextPath(raw)).toBeNull();
+  });
+
+  it("normalises trailing whitespace away rather than echoing it", () => {
+    expect(safeNextPath("/w/acme ")).toBe("/w/acme");
+  });
+
+  it("accepts exactly 2048 chars and rejects 2049", () => {
+    expect(safeNextPath("/" + "a".repeat(2047))).not.toBeNull();
+    expect(safeNextPath("/" + "a".repeat(2048))).toBeNull();
+  });
+});
