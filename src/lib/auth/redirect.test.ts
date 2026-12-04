@@ -96,6 +96,18 @@ describe("safeNextPath adversarial", () => {
     }
   });
 
+  it.each([["/%2f%2fevil.com"], ["/%5c/evil.com"], ["/%2F%2Fevil.com"], ["/%5Cevil.com"]])(
+    "keeps %s encoded and same-origin as returned (callers must not percent-decode)",
+    (raw) => {
+      const out = safeNextPath(raw);
+      expect(out).toBe(raw); // not decoded, not rewritten
+      expect(out).not.toMatch(/^\/[\\/]/);
+      const url = new URL(out!, "http://app.test");
+      expect(url.origin).toBe("http://app.test");
+      expect(url.host).toBe("app.test");
+    },
+  );
+
   it.each([
     [" /w/acme"],
     ["HTTPS://evil.com"],

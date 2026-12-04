@@ -7,6 +7,11 @@ const CONTROL_RE = /[\x00-\x1F\x7F]/;
 
 const DOT_SEGMENT_RE = /^(?:\.|%2e)(?:\.|%2e)?$/i;
 
+/**
+ * Returns a same-origin relative path, or null. The result is only safe while
+ * it stays encoded: callers must NEVER percent-decode it (e.g. `/%2f%2fevil.com`
+ * is same-origin as returned but decodes to `//evil.com`).
+ */
 export function safeNextPath(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
   if (raw.length > MAX_LENGTH) return null;
