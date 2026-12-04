@@ -500,7 +500,6 @@ Not applicable. There is no UI in this story. The sign-in page is MVP-02.
 | Gate | Verdict | Date | Notes |
 |---|---|---|---|
 | Spec approval (human) | Waived | 2026-12-04 | Gate 1 (spec approval): waived by human, 2026-12-04. Architect decisions D1–D16 stand in for approval; see ADR 0017. |
-| QA | | | |
-| Security | | | Required: auth boundary change (ADR 0017). Confirm D8, D10, and R2. |
+| QA | PASS | 2026-12-04 | All AC1–AC6 mapped to tests; 41 adversarial tests added (encoded/unicode redirects, chunked cookies, env edges, HTTP methods, auth schemes). No production bugs found. |
+| Security | REJECT (open redirect + 4) → fixed → APPROVE; LOW follow-ups fixed | 2026-12-04 | Required (auth boundary, ADR 0017). D8, D10 confirmed; R2 (no browser two-user smoke) accepted as deferred to the first Playwright story. Rate limiting of upstream auth calls → #95. |
 | Code review | REJECT (2 blockers, 5 warns) → fixed → APPROVE (re-review); should-fix items fixed | 2026-12-04 | Should-fix: cookie chunk reassembly now uses truthiness like supabase-ssr combineChunks; AC2c test name corrected; env secret-prefix check trims leading whitespace; session test asserts stub calls are non-empty. |
-| Security | REJECT (open redirect + 4) → fixed → APPROVE with LOW follow-ups fixed in this round; rate limiting → #95 | 2026-12-04 | |
