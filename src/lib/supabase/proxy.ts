@@ -127,8 +127,9 @@ function sessionCookieFaulty(rawValue: string): boolean {
  * upstream) is NOT the token's fault, so cookies must be kept.
  */
 export function authCookieTokenFaulty(request: NextRequest): boolean {
-  // Mirror supabase-ssr's combineChunks: an unchunked cookie wins outright;
-  // otherwise join `.0..n` in order and stop at the first gap.
+  // Mirror supabase-ssr's combineChunks: a non-empty unchunked cookie wins
+  // outright; otherwise join `.0..n` in order and stop at the first missing or
+  // empty chunk (truthiness, not presence).
   const bases = new Map<string, Map<number, string>>();
   for (const { name, value } of request.cookies.getAll()) {
     const m = AUTH_COOKIE_RE.exec(name);
@@ -140,9 +141,13 @@ export function authCookieTokenFaulty(request: NextRequest): boolean {
   }
   for (const parts of bases.values()) {
     let value = parts.get(-1);
-    if (value === undefined) {
+    if (!value) {
       const chunks: string[] = [];
-      for (let i = 0; parts.has(i); i++) chunks.push(parts.get(i)!);
+      for (let i = 0; ; i++) {
+        const chunk = parts.get(i);
+        if (!chunk) break;
+        chunks.push(chunk);
+      }
       value = chunks.join("");
     }
     if (sessionCookieFaulty(value)) return true;

@@ -61,6 +61,7 @@ describe("server DAL", () => {
     expect(await getCurrentUserId()).toBe("user-r");
     expect(stub.refreshCalls()).toHaveLength(0);
     // The session the DAL used carries the NEW access token, not the expired one.
+    expect(stub.calls.length).toBeGreaterThan(0);
     const sent = stub.calls.map((c) => c.authorization ?? "").join(" ");
     expect(sent).not.toContain(expired.access_token);
     const loaded = JSON.parse(

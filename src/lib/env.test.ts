@@ -123,6 +123,13 @@ describe("env", () => {
       expect(err!.message).not.toContain(SECRET_VALUE);
     });
 
+    it("flags a secret-key prefix preceded by whitespace", async () => {
+      vi.stubEnv("PADDED_VALUE", "  " + SECRET_VALUE);
+      const err = await boot();
+      expect(err?.message).toContain("PADDED_VALUE");
+      expect(err!.message).not.toContain(SECRET_VALUE);
+    });
+
     it("does not flag unrelated names or non-prefix values", async () => {
       vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
       vi.stubEnv("NOTE", "has " + SECRET_VALUE + " in the middle");

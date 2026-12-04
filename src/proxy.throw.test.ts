@@ -142,4 +142,23 @@ describe("proxy with a throwing getClaims: token is well-formed (bad JWKS)", () 
       expect(res.headers.getSetCookie().some((c) => c.startsWith(`${NAME}=`))).toBe(false);
     },
   );
+
+  it("an empty unchunked cookie falls through to valid chunks and keeps them", async () => {
+    const value = `base64-${b64({ access_token: jwt("ES256"), refresh_token: "r" })}`;
+    const mid = Math.floor(value.length / 2);
+    const res = await proxy(
+      req("/w/acme", `${NAME}=; ${NAME}.0=${value.slice(0, mid)}; ${NAME}.1=${value.slice(mid)}`),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith(`${NAME}`))).toBe(false);
+  });
+
+  it("an empty chunk ends reassembly (later chunks are ignored)", async () => {
+    const value = `base64-${b64({ access_token: jwt("ES256"), refresh_token: "r" })}`;
+    const res = await proxy(
+      req("/w/acme", `${NAME}.0=${value}; ${NAME}.1=; ${NAME}.2=zzz`),
+    );
+    expect(res.status).toBe(307);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith(`${NAME}`))).toBe(false);
+  });
 });

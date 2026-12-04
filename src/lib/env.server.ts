@@ -18,7 +18,7 @@ export function assertNoSecretKeyInEnv(
     .filter(([name, value]) => {
       if (typeof value !== "string" || value.trim() === "") return false;
       return (
-        FORBIDDEN_NAME_RE.test(name) || value.startsWith(FORBIDDEN_VALUE_PREFIX)
+        FORBIDDEN_NAME_RE.test(name) || value.trimStart().startsWith(FORBIDDEN_VALUE_PREFIX)
       );
     })
     .map(([name]) => name);
