@@ -48,8 +48,12 @@ users.
      then, bearers fail closed.
 4. **The matcher excludes** `_next/`, `auth/` (auth callbacks), and an explicit
    list of top-level public files (`favicon.ico`, `robots.txt`, `sitemap.xml`,
-   and the files in `/public`). It does not exclude by file extension, so dotted
+   and the files in `/public`), plus the anchored `__nextjs_` dev prefix
+   (`/__nextjsx` is matched). It does not exclude by file extension, so dotted
    dynamic paths such as `/w/acme/report.txt` or `/api/x.js` stay protected. Anything under an excluded path authenticates in its own handler.
+   **Metadata routes** (`icon.*`, `apple-icon`, `opengraph-image`,
+   `manifest.webmanifest`) are not excluded today. When one is introduced, add
+   it to the matcher exclusions and to the matcher test in the same change.
 5. **Session reads stay out of shared caches.**
    - The user is resolved only by request-time getters: the server client
      factory (`cookies()`) and the React-`cache()` DAL.
@@ -59,8 +63,9 @@ users.
    - `'use cache: private'` is permitted.
    - Session-reading components render inside `<Suspense>`.
 6. **Service-role guard.**
-   - `/service_?role|secret[_-]?key|sb_secret_/i` (service-role and Supabase
-     secret keys) is forbidden in `src/` by an ESLint `no-restricted-syntax`
+   - `/service_?role|supabase_?secret|sb_secret_/i` (service-role and Supabase
+     secret keys; deliberately not a bare `secret[_-]?key`, which would flag
+     unrelated names such as `STRIPE_SECRET_KEY` or a webhook `secretKey`) is forbidden in `src/` by an ESLint `no-restricted-syntax`
      rule and by a vitest text scan.
    - Computed `process.env[...]` access, dynamic `import("next/cache")` and
      `require("next/cache")` are banned in `src/` by lint. Supabase client
@@ -79,9 +84,28 @@ users.
      service-role or secret key at all. Code that does not have the key cannot
      leak or misuse it. Any future component that needs it (INT-01b, ADR 0013)
      runs as a separate deployable with its own environment.
+   - **Boot assertion.** `src/lib/env.ts` fails startup if any environment
+     variable name matches `/SERVICE_?ROLE|SUPABASE_?SECRET/i`, or any value
+     starts with `sb_secret_`. The error names the variable, never its value.
+     `instrumentation` imports env, so this runs at boot. The scan uses
+     `Object.entries(process.env)` (computed `process.env[x]` is lint-banned).
 7. **Dependency:** `server-only` (tiny, recommended by Next). It marks the
    server client factory, the DAL, and the API principal resolver so a client
    bundle that imports them fails the build.
+9. **A throwing `getClaims()` means anonymous, not logged out.**
+   - On a throw the proxy treats the caller as anonymous: protected paths
+     redirect to `/sign-in`, `/api` and `/mcp` pass through to handlers that
+     answer JSON 401, public paths render. Never a 500.
+   - Cookies are cleared **only** when the token's own header is at fault: the
+     session cookie (chunks reassembled) or its access token cannot be
+     decoded, or the header `alg` is not RS256, ES256, or HS256. The header is
+     decoded only to decide this, never to establish identity.
+   - Reason: a malformed-but-valid-JSON JWKS (for example an unknown future
+     `alg`) makes `getClaims()` throw for every user, and auth-js caches the
+     JWKS for 10 minutes. Clearing on any throw would mass-logout users during
+     an upstream incident.
+   - Network failures do not throw: auth-js returns an `AuthRetryableFetchError`
+     in `error`, which leaves cookies untouched.
 8. **Cookies:** supabase-ssr defaults (`SameSite=Lax`, `Path=/`, and
    `httpOnly=false`, which the browser client needs), plus `Secure` in
    production. One options object is shared by all factories. Mutating
