@@ -21,6 +21,21 @@ describe("safeNextPath", () => {
     ["/sign-in?next=/x"],
     ["/sign-up"],
     ["/auth/callback"],
+    // AC3c: dot-segment normalization must not produce a protocol-relative target
+    ["/.//evil.com"],
+    ["/..//evil.com"],
+    ["/%2e//evil.com"],
+    ["/%2E//evil.com"],
+    ["/%2e%2E//evil.com"],
+    ["/.%2e//evil.com"],
+    ["/%2E%2e/%2e/evil.com"],
+    ["/a/..//evil.com/x?y#z"],
+    ["/a/%2e%2E//evil.com/x?y#z"],
+    ["/a/./b"],
+    ["/a/../b"],
+    ["/a/%2e/b"],
+    ["/a/..?x=1"],
+    ["/."],
   ])("rejects open-redirect payloads: %j", (raw) => {
     expect(safeNextPath(raw)).toBeNull();
   });
@@ -31,6 +46,14 @@ describe("safeNextPath", () => {
       expect(safeNextPath(raw)).toBe(raw);
     },
   );
+});
+
+describe("safeNextPath dot segments", () => {
+  it("allows dots inside segments and in query/hash", () => {
+    expect(safeNextPath("/w/acme/report.txt")).toBe("/w/acme/report.txt");
+    expect(safeNextPath("/a..b/.c")).toBe("/a..b/.c");
+    expect(safeNextPath("/w?x=../y#/./z")).toBe("/w?x=../y#/./z");
+  });
 });
 
 describe("signInUrl", () => {

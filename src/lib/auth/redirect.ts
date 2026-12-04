@@ -5,11 +5,18 @@ const MAX_LENGTH = 2048;
 const PLACEHOLDER_ORIGIN = "http://n.invalid";
 const CONTROL_RE = /[\x00-\x1F\x7F]/;
 
+const DOT_SEGMENT_RE = /^(?:\.|%2e)(?:\.|%2e)?$/i;
+
 export function safeNextPath(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0) return null;
   if (raw.length > MAX_LENGTH) return null;
   if (!raw.startsWith("/") || raw.startsWith("//")) return null;
   if (raw.includes("\\") || CONTROL_RE.test(raw)) return null;
+
+  // Reject "." / ".." path segments, including percent-encoded forms: the URL
+  // parser would collapse them and can surface a hidden "//" (e.g. "/.//evil.com").
+  const rawPath = raw.split(/[?#]/, 1)[0];
+  if (rawPath.split("/").some((seg) => DOT_SEGMENT_RE.test(seg))) return null;
 
   let parsed: URL;
   try {
@@ -28,7 +35,10 @@ export function safeNextPath(raw: unknown): string | null {
   ) {
     return null;
   }
-  return pathname + parsed.search + parsed.hash;
+  const out = pathname + parsed.search + parsed.hash;
+  // Validate the normalized output too, not just the input.
+  if (out.startsWith("//") || out.startsWith("/\\")) return null;
+  return out;
 }
 
 export function signInUrl(request: {
