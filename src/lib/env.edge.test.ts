@@ -53,8 +53,8 @@ describe("env edge cases", () => {
 
   it("never echoes the anon key value in errors", async () => {
     vi.stubEnv(URL_VAR, "nope");
-    vi.stubEnv(KEY_VAR, "super-secret-key-value");
+    vi.stubEnv(KEY_VAR, "super-private-value");
     const err = await loadEnv().then(() => null, (e: Error) => e);
-    expect(err!.message).not.toContain("super-secret-key-value");
+    expect(err!.message).not.toContain("super-private-value");
   });
 });

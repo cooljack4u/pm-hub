@@ -57,14 +57,26 @@ users.
    - `'use cache: private'` is permitted.
    - Session-reading components render inside `<Suspense>`.
 6. **Service-role guard.**
-   - `/service_?role/i` is forbidden in `src/` by an ESLint
-     `no-restricted-syntax` rule and by a vitest text scan.
+   - `/service_?role|secret[_-]?key|sb_secret_/i` (service-role and Supabase
+     secret keys) is forbidden in `src/` by an ESLint `no-restricted-syntax`
+     rule and by a vitest text scan.
+   - Computed `process.env[...]` access, dynamic `import("next/cache")` and
+     `require("next/cache")` are banned in `src/` by lint. Supabase client
+     factories (`createClient`, `createServerClient`, `createBrowserClient`)
+     may be imported from `@supabase/*` only inside `src/lib/supabase/**`.
    - Exceptions are listed in `config/security-allowlists.json` (`serviceRole`,
      and `jwtMinting` for INT-01b), which starts empty.
    - Adding an entry requires an ADR (for example 0013, the Auth Admin module)
      and security review.
    - The public env schema never declares the key. Server-only variables go in a
      `server-only` env module.
+   - **Defense in depth.** Lint and the scan are a speed bump, not the
+     control: they are evadable by string building, aliasing, or non-`src`
+     code. The real control is that the web app's runtime environment (for
+     example the Vercel env for the web project) must not hold the
+     service-role or secret key at all. Code that does not have the key cannot
+     leak or misuse it. Any future component that needs it (INT-01b, ADR 0013)
+     runs as a separate deployable with its own environment.
 7. **Dependency:** `server-only` (tiny, recommended by Next). It marks the
    server client factory, the DAL, and the API principal resolver so a client
    bundle that imports them fails the build.

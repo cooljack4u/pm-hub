@@ -8,9 +8,35 @@ const allowlists = JSON.parse(
   readFileSync(new URL("./config/security-allowlists.json", import.meta.url), "utf8"),
 );
 
-const SR = "/service_?role/i";
+const SR = "/service_?role|secret[_-]?key|sb_secret_/i";
 const serviceRoleMessage =
-  "Service-role references are forbidden in src/ (ADR 0002, ADR 0017). Use the user-scoped client; exceptions need an ADR and an entry in config/security-allowlists.json.";
+  "Service-role / Supabase secret-key references are forbidden in src/ (ADR 0002, ADR 0017). Use the user-scoped client; exceptions need an ADR and an entry in config/security-allowlists.json.";
+
+const PROCESS_ENV_COMPUTED =
+  "MemberExpression[computed=true][object.type='MemberExpression'][object.object.name='process'][object.property.name='env']";
+const unstableCacheMessage =
+  "unstable_cache is banned (ADR 0017): shared caches must never hold session data. Import next/cache statically (never dynamically or via require) and use 'use cache' on session-free functions.";
+
+function restrictedImports(banClientFactories) {
+  const paths = [
+    {
+      name: "next/cache",
+      importNames: ["unstable_cache"],
+      message: unstableCacheMessage,
+    },
+  ];
+  if (banClientFactories) {
+    for (const name of ["@supabase/supabase-js", "@supabase/ssr"]) {
+      paths.push({
+        name,
+        importNames: ["createClient", "createServerClient", "createBrowserClient"],
+        message:
+          "Create Supabase clients only in src/lib/supabase/** (ADR 0017); import the wrappers from there.",
+      });
+    }
+  }
+  return { paths };
+}
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -29,25 +55,24 @@ const eslintConfig = defineConfig([
     rules: {
       "no-restricted-syntax": [
         "error",
+        { selector: PROCESS_ENV_COMPUTED, message: "Computed process.env access is forbidden in src/ (ADR 0017). Read config through src/lib/env.ts." },
+        { selector: "ImportExpression[source.value='next/cache']", message: unstableCacheMessage },
+        { selector: "CallExpression[callee.name='require'][arguments.0.value='next/cache']", message: unstableCacheMessage },
         { selector: `Identifier[name=${SR}]`, message: serviceRoleMessage },
         { selector: `Literal[value=${SR}]`, message: serviceRoleMessage },
         { selector: `TemplateElement[value.raw=${SR}]`, message: serviceRoleMessage },
         { selector: `JSXText[value=${SR}]`, message: serviceRoleMessage },
       ],
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [
-            {
-              name: "next/cache",
-              importNames: ["unstable_cache"],
-              message:
-                "unstable_cache is banned (ADR 0017): shared caches must never hold session data. Use 'use cache' on session-free functions.",
-            },
-          ],
-        },
-      ],
     },
+  },
+  {
+    files: ["src/**"],
+    rules: { "no-restricted-imports": ["error", restrictedImports(false)] },
+  },
+  {
+    files: ["src/**"],
+    ignores: ["src/lib/supabase/**"],
+    rules: { "no-restricted-imports": ["error", restrictedImports(true)] },
   },
 ]);
 

@@ -13,7 +13,13 @@ const ALLOWLIST_PATH = path.join(ROOT, "config/security-allowlists.json");
 
 const NEEDLE = "service" + "_" + "role";
 const NEEDLE_UPPER = NEEDLE.toUpperCase();
-const SECRET_RE = new RegExp(NEEDLE.replace("_", "_?"), "i");
+const SK_NEEDLE = "SUPABASE_" + "SECRET" + "_KEY";
+const SB_NEEDLE = "sb_" + "secret_" + "abc";
+// service-role OR Supabase secret API keys
+const SECRET_RE = new RegExp(
+  `${NEEDLE.replace("_", "_?")}|${"secret"}[_-]?${"key"}|${"sb_"}${"secret_"}`,
+  "i",
+);
 const DISABLE = "eslint-" + "disable";
 
 const SR_KEY = "service" + "Role";
@@ -129,6 +135,10 @@ describe("service-role guard", () => {
     expect(scanSecretRefs(`const k = process.env.${NEEDLE_UPPER}_KEY;`)).toHaveLength(1);
     expect(scanSecretRefs(`const ${NEEDLE}Client = 1;`)).toHaveLength(1);
     expect(scanSecretRefs("const ok = 'service role in prose';")).toHaveLength(0);
+    expect(scanSecretRefs(`const k = process.env.${SK_NEEDLE};`)).toHaveLength(1);
+    expect(scanSecretRefs(`const k = "${SB_NEEDLE}";`)).toHaveLength(1);
+    expect(scanSecretRefs(`const secret${"Key"} = 1;`)).toHaveLength(1);
+    expect(scanSecretRefs(`const k = "secret-${"key"}";`)).toHaveLength(1);
     expect(scanSecretRefs(`// ${DISABLE}-next-line no-restricted-syntax`)).toHaveLength(1);
     expect(scanSecretRefs(`/* ${DISABLE} */`)).toHaveLength(1);
     expect(scanSecretRefs(`// ${DISABLE}-next-line @typescript-eslint/no-explicit-any`)).toHaveLength(0);
@@ -152,9 +162,9 @@ describe("service-role guard", () => {
 
   describe("lint", () => {
     const eslint = new ESLint({ cwd: ROOT });
-    async function ruleIds(code: string): Promise<string[]> {
+    async function ruleIds(code: string, file = "src/app/leak.ts"): Promise<string[]> {
       const [res] = await eslint.lintText(code, {
-        filePath: path.join(ROOT, "src/app/leak.ts"),
+        filePath: path.join(ROOT, file),
       });
       return res.messages.map((m) => m.ruleId ?? "parse-error");
     }
@@ -166,11 +176,62 @@ describe("service-role guard", () => {
         `export const c = \`x-\${1}-${NEEDLE}-y\`;`,
         `export const d = \`${NEEDLE}\`;`,
         `export const ${NEEDLE}Client = 1;`,
+        `export const e = process.env.${SK_NEEDLE};`,
+        `export const f = "${SB_NEEDLE}";`,
+        `export const g = 1; export const secret${"Key"} = 2;`,
       ];
       for (const code of cases) {
         expect(await ruleIds(code), code).toContain("no-restricted-syntax");
       }
       expect(await ruleIds("export const fine = process.env.NODE_ENV;")).toEqual([]);
+    }, 30_000);
+
+    it("lint bans computed process.env access in src", async () => {
+      const bad = [
+        `export const a = process.env["SUPABASE_SERVICE" + "_ROLE_KEY"];`,
+        `const k = "X" + "Y";\nexport const b = process.env[k];`,
+        `export const c = process["env"][String(1)];`.replace('process["env"]', "process.env"),
+      ];
+      for (const code of bad) {
+        expect(await ruleIds(code), code).toContain("no-restricted-syntax");
+      }
+      expect(await ruleIds("export const ok = process.env.NODE_ENV;")).toEqual([]);
+      expect(await ruleIds("export const ok = { ...process.env };")).toEqual([]);
+    }, 30_000);
+
+    it("lint bans Supabase client factories outside src/lib/supabase", async () => {
+      const bad = [
+        `import { createClient } from "@supabase/supabase-js";\nexport const x = createClient;`,
+        `import { createServerClient } from "@supabase/ssr";\nexport const x = createServerClient;`,
+        `import { createBrowserClient } from "@supabase/ssr";\nexport const x = createBrowserClient;`,
+      ];
+      for (const code of bad) {
+        expect(await ruleIds(code), code).toContain("no-restricted-imports");
+      }
+      // allowed inside the wrapper directory
+      expect(await ruleIds(bad[0], "src/lib/supabase/x.ts")).toEqual([]);
+      // unrelated imports from the same packages are fine; local createClient is fine
+      expect(
+        await ruleIds(`import type { SupabaseClient } from "@supabase/supabase-js";\nexport type T = SupabaseClient;`),
+      ).toEqual([]);
+      expect(
+        await ruleIds(`import { createClient } from "@/lib/supabase/server";\nexport const x = createClient;`),
+      ).toEqual([]);
+      // unstable_cache ban still applies in the wrapper directory
+      expect(
+        await ruleIds(`import { unstable_cache } from "next/cache";\nexport const x = unstable_cache;`, "src/lib/supabase/x.ts"),
+      ).toContain("no-restricted-imports");
+    }, 30_000);
+
+    it("lint bans unstable_cache via dynamic import", async () => {
+      const bad = [
+        `export async function f() { const { unstable_cache } = await import("next/cache"); return unstable_cache; }`,
+        `export async function f() { return (await import("next/cache")).unstable_cache; }`,
+        `export const x = require("next/cache");`,
+      ];
+      for (const code of bad) {
+        expect(await ruleIds(code), code).toContain("no-restricted-syntax");
+      }
     }, 30_000);
 
     it("lint bans unstable_cache", async () => {
