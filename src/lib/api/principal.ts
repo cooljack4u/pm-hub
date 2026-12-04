@@ -2,7 +2,7 @@ import "server-only";
 
 import type { NextRequest } from "next/server";
 import { jsonError } from "@/lib/api/errors";
-import { hasAuthCookie } from "@/lib/auth/routes";
+import { hasAuthCookie, isBearerRequest } from "@/lib/auth/routes";
 import { getSessionClaims } from "@/lib/auth/session";
 
 export type ApiPrincipal =
@@ -11,14 +11,17 @@ export type ApiPrincipal =
   | { kind: "user"; userId: string; via: "web" };
 
 /**
- * Who is calling an API/MCP route. An Authorization header is authoritative
+ * Who is calling an API/MCP route. An Authorization header (any scheme) is authoritative
  * (fail closed until INT-01b): cookies are ignored when it is present.
  */
 export async function resolveApiPrincipal(
   request: NextRequest,
 ): Promise<ApiPrincipal> {
+  if (isBearerRequest(request)) return { kind: "unverified_bearer" };
+  // Any other Authorization scheme is not a credential we accept; cookies are
+  // still ignored so a header cannot be used to fall back to a session.
   if (request.headers.get("authorization") !== null) {
-    return { kind: "unverified_bearer" };
+    return { kind: "anonymous" };
   }
   if (!hasAuthCookie(request)) return { kind: "anonymous" };
   const claims = await getSessionClaims();

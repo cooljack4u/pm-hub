@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
+import { AUTH_COOKIE_RE } from "@/lib/auth/routes";
 import { authCookieOptions } from "./cookie-options";
 
 type PendingCookie = {
@@ -72,8 +73,6 @@ export function carrySessionCookies(
   return to;
 }
 
-const AUTH_COOKIE_RE = /^sb-[^.]+-auth-token(\.\d+)?$/;
-
 const ALLOWED_ALGS = new Set(["RS256", "ES256", "HS256"]);
 
 function decodeBase64Url(input: string): string | null {
@@ -128,18 +127,25 @@ function sessionCookieFaulty(rawValue: string): boolean {
  * upstream) is NOT the token's fault, so cookies must be kept.
  */
 export function authCookieTokenFaulty(request: NextRequest): boolean {
-  const groups = new Map<string, { idx: number; value: string }[]>();
+  // Mirror supabase-ssr's combineChunks: an unchunked cookie wins outright;
+  // otherwise join `.0..n` in order and stop at the first gap.
+  const bases = new Map<string, Map<number, string>>();
   for (const { name, value } of request.cookies.getAll()) {
     const m = AUTH_COOKIE_RE.exec(name);
     if (!m) continue;
     const base = name.replace(/\.\d+$/, "");
-    const list = groups.get(base) ?? [];
-    list.push({ idx: m[1] ? Number(m[1].slice(1)) : -1, value });
-    groups.set(base, list);
+    const parts = bases.get(base) ?? new Map<number, string>();
+    parts.set(m[1] ? Number(m[1].slice(1)) : -1, value);
+    bases.set(base, parts);
   }
-  for (const list of groups.values()) {
-    list.sort((a, b) => a.idx - b.idx);
-    if (sessionCookieFaulty(list.map((c) => c.value).join(""))) return true;
+  for (const parts of bases.values()) {
+    let value = parts.get(-1);
+    if (value === undefined) {
+      const chunks: string[] = [];
+      for (let i = 0; parts.has(i); i++) chunks.push(parts.get(i)!);
+      value = chunks.join("");
+    }
+    if (sessionCookieFaulty(value)) return true;
   }
   return false;
 }

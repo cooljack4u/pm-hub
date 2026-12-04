@@ -122,6 +122,21 @@ describe("api/mcp fallback handlers", () => {
     },
   );
 
+  it.each(["Basic dXNlcjpwYXNz", "Token abc", "Bearer", "Bearer   "])(
+    "non-bearer Authorization %j → plain 401, cookies ignored",
+    async (authorization) => {
+      getSessionClaims.mockResolvedValue({ sub: "user-a" });
+      const res = await apiRoute.GET(
+        new NextRequest(targets[0].url, {
+          headers: { cookie: cookieHeader, authorization },
+        }),
+      );
+      await expectJson(res, 401, "unauthorized");
+      expect(res.headers.get("www-authenticate")).toBe("Bearer");
+      expect(getSessionClaims).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(cases)(
     "responses are no-store ($label)",
     async ({ url, method, handler }) => {
