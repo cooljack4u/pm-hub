@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAuthStub,
   makeAuthCookie,
+  makeCookieHeader,
   makeSession,
 } from "@/test/auth-stub";
 
@@ -30,17 +31,42 @@ describe("server DAL", () => {
     jar = [];
   });
 
-  it("server DAL resolves the refreshed user", async () => {
+  it("server DAL resolves the user from cookies the proxy refreshed", async () => {
     const { getSessionClaims, getCurrentUserId } = await import(
       "@/lib/auth/session"
     );
+    const { proxy } = await import("@/proxy");
     const stub = createAuthStub();
     vi.stubGlobal("fetch", stub.fetch);
-    const refreshed = makeSession({ userId: "user-r", tag: "refreshed" });
-    jar = [makeAuthCookie(refreshed)];
+    const expired = makeSession({ userId: "user-r", expired: true, tag: "old" });
+    const fresh = stub.allowRefresh(expired.refresh_token, "user-r");
+    const cookie = makeCookieHeader(expired);
+
+    // 1. proxy refreshes the expired session and forwards new cookies.
+    const res = await proxy(
+      new NextRequest("http://localhost:3000/w/acme", { headers: { cookie } }),
+    );
+    expect(stub.refreshCalls()).toHaveLength(1);
+    const forwarded = res.headers.get("x-middleware-request-cookie") ?? "";
+    expect(forwarded).not.toBe("");
+
+    // 2. the render sees those cookies; the DAL must not refresh again.
+    jar = forwarded.split(/;\s*/).map((pair) => {
+      const i = pair.indexOf("=");
+      return { name: pair.slice(0, i), value: pair.slice(i + 1) };
+    });
+    stub.calls.length = 0;
     const claims = await getSessionClaims();
     expect(claims?.sub).toBe("user-r");
     expect(await getCurrentUserId()).toBe("user-r");
+    expect(stub.refreshCalls()).toHaveLength(0);
+    // The session the DAL used carries the NEW access token, not the expired one.
+    const sent = stub.calls.map((c) => c.authorization ?? "").join(" ");
+    expect(sent).not.toContain(expired.access_token);
+    const loaded = JSON.parse(
+      Buffer.from(jar[0].value.replace(/^base64-/, ""), "base64url").toString(),
+    );
+    expect(loaded.access_token).toBe(fresh.access_token);
   });
 
   it("returns null when there is no valid session", async () => {
