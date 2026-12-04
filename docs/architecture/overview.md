@@ -54,3 +54,11 @@ docs/               product, architecture, ADRs, design, SDLC
 CI runs lint, typecheck, unit tests, DB/RLS tests against Postgres 16, and the
 build on every PR, plus an independent Claude review. Branch protection on
 `main` requires them, and a human merges.
+
+## Server-only secrets and the web runtime
+
+The Supabase service-role/secret key is for scripts and ops tooling only. It is
+deliberately absent from `.env.example` and must never be set in the web
+runtime: `register()` in `src/instrumentation.ts` fails server boot (Node
+runtime) if a variable with a forbidden name has a non-empty value, or any value
+starts with the Supabase secret-key prefix. Empty values are ignored. See ADR 0017.
