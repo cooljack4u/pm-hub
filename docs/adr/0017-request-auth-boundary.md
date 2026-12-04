@@ -122,3 +122,14 @@ users.
     refresh or HS-alg verification is needed.
   - Readable session cookies keep XSS high-impact until a CSP lands.
   - INT-06a must remove the temporary `mcp/[[...path]]` fallback route.
+
+## Known limitations / follow-ups
+Recorded for later stories; none are implemented by #13.
+- `getClaims()` verifies the signature and `exp` only. It does not check
+  revocation, `aud`, or `iss`, so a signed-out session stays valid until expiry
+  (up to 1 hour). Sensitive actions must use `getUser()`.
+- INT-01b must not mint agent tokens with the session signing key and a
+  web-session-compatible `sub`; agent tokens must be distinguishable from, and
+  unusable as, web sessions.
+- Cookies are `httpOnly=false` with a 400-day Max-Age until a CSP lands.
+  Consider `__Host-` cookie names later.
