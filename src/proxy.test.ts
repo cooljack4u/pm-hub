@@ -17,12 +17,34 @@ import {
   type AuthStub,
 } from "@/test/auth-stub";
 
+// Lets a test make getClaims throw AFTER the real one ran (so a refresh already
+// wrote cookies), as importKey/getAlgorithm do in auth-js.
+const throwAfterClaims = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/supabase/proxy", async (importActual) => {
+  const actual = await importActual<typeof import("@/lib/supabase/proxy")>();
+  return {
+    ...actual,
+    createProxySession: (request: Parameters<typeof actual.createProxySession>[0]) => {
+      const session = actual.createProxySession(request);
+      if (throwAfterClaims.on) {
+        const real = session.supabase.auth.getClaims.bind(session.supabase.auth);
+        session.supabase.auth.getClaims = (async (...args: Parameters<typeof real>) => {
+          await real(...args);
+          throw new TypeError("importKey failed");
+        }) as typeof real;
+      }
+      return session;
+    },
+  };
+});
+
 const ORIGIN = "http://localhost:3000";
 const COOKIE = authCookieName();
 
 let stub: AuthStub;
 
 beforeEach(() => {
+  throwAfterClaims.on = false;
   stub = createAuthStub();
   vi.stubGlobal("fetch", stub.fetch);
 });
@@ -125,6 +147,35 @@ describe("proxy session refresh", () => {
     expect(cleared).toMatch(/Max-Age=0/i);
     const cacheControl = res.headers.get("cache-control") ?? "";
     expect(cacheControl).toContain("no-store");
+  });
+});
+
+describe("proxy throw after refresh keeps rotated cookies", () => {
+  it.each([
+    ["/w/acme", true],
+    ["/", false],
+  ])("%s keeps the new refresh token", async (path, redirects) => {
+    const { fresh, cookie } = expiredWithValidRefresh();
+    throwAfterClaims.on = true;
+    const res = await proxy(req(path, { cookie }));
+
+    expect(stub.refreshCalls()).toHaveLength(1);
+    expect(res.status === 307).toBe(redirects);
+    if (redirects) {
+      expect(getRedirectUrl(res)).toBe(
+        `${ORIGIN}/sign-in?next=${encodeURIComponent(path)}`,
+      );
+    } else {
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+      const forwarded = res.headers.get("x-middleware-request-cookie") ?? "";
+      expect(forwarded).toContain(`${COOKIE}=`);
+      expect(forwarded).toContain(
+        Buffer.from(JSON.stringify(fresh)).toString("base64url"),
+      );
+    }
+    const written = readSessionFromSetCookie(authSetCookie(res)!);
+    expect(written?.refresh_token).toBe(fresh.refresh_token);
+    expect(res.headers.get("cache-control") ?? "").toContain("no-store");
   });
 });
 

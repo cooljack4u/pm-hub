@@ -39,13 +39,19 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     // user). Treat the caller as anonymous. Clear cookies only when the token's
     // own header is at fault; otherwise keep them so an upstream incident does
     // not mass-logout users.
-    const makeResponse = () =>
-      kind === "protected"
-        ? NextResponse.redirect(signInUrl(request))
-        : NextResponse.next({ request });
-    return authCookieTokenFaulty(request)
-      ? clearAuthCookies(request, makeResponse)
-      : makeResponse();
+    if (authCookieTokenFaulty(request)) {
+      return clearAuthCookies(request, () =>
+        kind === "protected"
+          ? NextResponse.redirect(signInUrl(request))
+          : NextResponse.next({ request }),
+      );
+    }
+    // Token not at fault: getClaims may already have refreshed the session, so
+    // keep the rotated cookies (a dropped rotation trips refresh-token reuse
+    // detection and revokes the session).
+    return kind === "protected"
+      ? carrySessionCookies(response(), NextResponse.redirect(signInUrl(request)))
+      : response();
   }
 
   if (!userId && kind === "protected") {
