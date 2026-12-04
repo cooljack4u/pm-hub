@@ -112,7 +112,7 @@ past or future.
 | AC1f | `src/instrumentation.ts` `register()` imports env, so a server start with bad env rejects. | `env.test.ts` › `instrumentation register() fails on invalid env` |
 | AC2a | Given an expired access token and a valid refresh token in cookies, `proxy(GET /w/acme)` calls the refresh endpoint exactly once. The response is not a redirect. It has `Set-Cookie` for `sb-…-auth-token` carrying the **new** access token, and `Cache-Control` contains `no-store`. | `proxy.test.ts` › `refreshes an expired session and writes cookies` |
 | AC2b | The same response forwards the refreshed cookie to the render (the `x-middleware-request-cookie` header contains the new token), so downstream server code sees the new session. | `proxy.test.ts` › `forwards refreshed cookies to the request` |
-| AC2c | Given those forwarded cookies, `getSessionClaims()` in server code returns `sub = <user id>`. This is the "renders as that user" half. | `session.test.ts` › `server DAL resolves the refreshed user` |
+| AC2c | Given those forwarded cookies, `getSessionClaims()` in server code returns `sub = <user id>`. This is the "renders as that user" half. | `session.test.ts` › `server DAL resolves the user from cookies the proxy refreshed` |
 | AC2d | On a public page (`/`) with an expired session, the session is also refreshed (AC2 says "any page"). | `proxy.test.ts` › `refreshes on public pages too` |
 | AC2e | A valid, unexpired session on a protected path passes with no refresh call and no `Set-Cookie`. | `proxy.test.ts` › `valid session passes without refresh` |
 | AC3a | An anonymous `GET /w/acme/issues?view=board` gets a 307 to `/sign-in?next=%2Fw%2Facme%2Fissues%3Fview%3Dboard`, on the same origin, with no Supabase call. | `proxy.test.ts` › `redirects anonymous visitors to sign-in with next` |
@@ -502,5 +502,5 @@ Not applicable. There is no UI in this story. The sign-in page is MVP-02.
 | Spec approval (human) | Waived | 2026-12-04 | Gate 1 (spec approval): waived by human, 2026-12-04. Architect decisions D1–D16 stand in for approval; see ADR 0017. |
 | QA | | | |
 | Security | | | Required: auth boundary change (ADR 0017). Confirm D8, D10, and R2. |
-| Code review | REJECT (2 blockers, 5 warns) → fixed | 2026-12-04 | Code review: REJECT (2 blockers, 5 warns) → fixed |
+| Code review | REJECT (2 blockers, 5 warns) → fixed → APPROVE (re-review); should-fix items fixed | 2026-12-04 | Should-fix: cookie chunk reassembly now uses truthiness like supabase-ssr combineChunks; AC2c test name corrected; env secret-prefix check trims leading whitespace; session test asserts stub calls are non-empty. |
 | Security | REJECT (open redirect + 4) → fixed → APPROVE with LOW follow-ups fixed in this round; rate limiting → #95 | 2026-12-04 | |
