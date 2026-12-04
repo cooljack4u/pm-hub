@@ -280,6 +280,12 @@ describe("proxy matcher", () => {
     }
   });
 
+  it("anchors the __nextjs_ exclusion (/__nextjsx is matched)", () => {
+    expect(matches("/__nextjsx")).toBe(true);
+    expect(matches("/__nextjs")).toBe(true);
+    expect(matches("/__nextjs_original-stack-frames")).toBe(false);
+  });
+
   it("does not export a runtime", async () => {
     const mod = await import("@/proxy");
     expect("runtime" in mod).toBe(false);

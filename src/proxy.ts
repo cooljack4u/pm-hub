@@ -62,6 +62,6 @@ export const config = {
     // Extension-based exclusions apply only to real asset locations: `_next/`
     // and an explicit list of top-level public files (keep in sync with /public;
     // proxy.test.ts fails if a file in /public is matched).
-    "/((?!_next/|__nextjs|auth/|(?:favicon\\.ico|robots\\.txt|sitemap\\.xml|file\\.svg|globe\\.svg|next\\.svg|vercel\\.svg|window\\.svg)$).*)",
+    "/((?!_next/|__nextjs_|auth/|(?:favicon\\.ico|robots\\.txt|sitemap\\.xml|file\\.svg|globe\\.svg|next\\.svg|vercel\\.svg|window\\.svg)$).*)",
   ],
 };
