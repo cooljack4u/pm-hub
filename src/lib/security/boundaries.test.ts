@@ -17,7 +17,7 @@ const SK_NEEDLE = "SUPABASE_" + "SECRET" + "_KEY";
 const SB_NEEDLE = "sb_" + "secret_" + "abc";
 // service-role OR Supabase secret API keys
 const SECRET_RE = new RegExp(
-  `${NEEDLE.replace("_", "_?")}|${"secret"}[_-]?${"key"}|${"sb_"}${"secret_"}`,
+  `${NEEDLE.replace("_", "_?")}|${"supabase"}_?${"secret"}|${"sb_"}${"secret_"}`,
   "i",
 );
 const DISABLE = "eslint-" + "disable";
@@ -137,8 +137,8 @@ describe("service-role guard", () => {
     expect(scanSecretRefs("const ok = 'service role in prose';")).toHaveLength(0);
     expect(scanSecretRefs(`const k = process.env.${SK_NEEDLE};`)).toHaveLength(1);
     expect(scanSecretRefs(`const k = "${SB_NEEDLE}";`)).toHaveLength(1);
-    expect(scanSecretRefs(`const secret${"Key"} = 1;`)).toHaveLength(1);
-    expect(scanSecretRefs(`const k = "secret-${"key"}";`)).toHaveLength(1);
+    expect(scanSecretRefs(`const k = process.env.STRIPE_SECRET_KEY;`)).toHaveLength(0);
+    expect(scanSecretRefs(`function hook(secretKey: string) {}`)).toHaveLength(0);
     expect(scanSecretRefs(`// ${DISABLE}-next-line no-restricted-syntax`)).toHaveLength(1);
     expect(scanSecretRefs(`/* ${DISABLE} */`)).toHaveLength(1);
     expect(scanSecretRefs(`// ${DISABLE}-next-line @typescript-eslint/no-explicit-any`)).toHaveLength(0);
@@ -178,12 +178,20 @@ describe("service-role guard", () => {
         `export const ${NEEDLE}Client = 1;`,
         `export const e = process.env.${SK_NEEDLE};`,
         `export const f = "${SB_NEEDLE}";`,
-        `export const g = 1; export const secret${"Key"} = 2;`,
+        `export const g = process.env.SUPABASE_${"SECRET"}_KEY;`,
+        `export const h = "sb_${"secret"}_";`,
       ];
       for (const code of cases) {
         expect(await ruleIds(code), code).toContain("no-restricted-syntax");
       }
       expect(await ruleIds("export const fine = process.env.NODE_ENV;")).toEqual([]);
+    }, 30_000);
+
+    it("lint allows unrelated secret-key names (Stripe, webhook params)", async () => {
+      expect(await ruleIds("export const a = process.env.STRIPE_SECRET_KEY;")).toEqual([]);
+      expect(
+        await ruleIds("export function verify(secretKey: string) { return secretKey.length; }"),
+      ).toEqual([]);
     }, 30_000);
 
     it("lint bans computed process.env access in src", async () => {

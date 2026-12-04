@@ -8,7 +8,7 @@ const allowlists = JSON.parse(
   readFileSync(new URL("./config/security-allowlists.json", import.meta.url), "utf8"),
 );
 
-const SR = "/service_?role|secret[_-]?key|sb_secret_/i";
+const SR = "/service_?role|supabase_?secret|sb_secret_/i";
 const serviceRoleMessage =
   "Service-role / Supabase secret-key references are forbidden in src/ (ADR 0002, ADR 0017). Use the user-scoped client; exceptions need an ADR and an entry in config/security-allowlists.json.";
 
