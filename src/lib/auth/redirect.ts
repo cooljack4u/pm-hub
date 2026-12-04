@@ -41,8 +41,9 @@ export function safeNextPath(raw: unknown): string | null {
     return null;
   }
   const out = pathname + parsed.search + parsed.hash;
-  // Validate the normalized output too, not just the input.
-  if (out.startsWith("//") || out.startsWith("/\\")) return null;
+  // Validate the normalized output too, not just the input. (`/\\` cannot
+  // occur: WHATWG URL parsing turns backslashes into `/` before this point.)
+  if (out.startsWith("//")) return null;
   return out;
 }
 

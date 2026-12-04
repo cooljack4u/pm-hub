@@ -64,7 +64,7 @@ describe("authCookieOptions", () => {
 });
 
 describe("browser client", () => {
-  it("browser client uses validated env and shared cookie options", () => {
+  it("browser client uses validated env and shared cookie options", async () => {
     createBrowser();
     expect(createBrowserClient).toHaveBeenCalledWith(
       env.NEXT_PUBLIC_SUPABASE_URL,
@@ -72,10 +72,9 @@ describe("browser client", () => {
       { cookieOptions: authCookieOptions },
     );
     holder.store = makeStore();
-    return createServer().then(() => {
-      const opts = vi.mocked(createServerClient).mock.calls.at(-1)?.[2];
-      expect(opts?.cookieOptions).toBe(authCookieOptions);
-    });
+    await createServer();
+    const opts = vi.mocked(createServerClient).mock.calls.at(-1)?.[2];
+    expect(opts?.cookieOptions).toBe(authCookieOptions);
   });
 });
 

@@ -84,10 +84,15 @@ users.
      service-role or secret key at all. Code that does not have the key cannot
      leak or misuse it. Any future component that needs it (INT-01b, ADR 0013)
      runs as a separate deployable with its own environment.
-   - **Boot assertion.** `src/lib/env.ts` fails startup if any environment
-     variable name matches `/SERVICE_?ROLE|SUPABASE_?SECRET/i`, or any value
-     starts with `sb_secret_`. The error names the variable, never its value.
-     `instrumentation` imports env, so this runs at boot. The scan uses
+   - **Boot assertion.** `assertNoSecretKeyInEnv` (`src/lib/env.server.ts`,
+     server-only) fails startup if any environment variable name matches
+     `/SERVICE_?ROLE|SUPABASE_?SECRET/i`, or any value starts with
+     `sb_secret_`. The error names the variable, never its value. It is called
+     from `register()` in `src/instrumentation.ts` when
+     `NEXT_RUNTIME === "nodejs"`, not at `env.ts` import, because the browser
+     client also imports `env.ts`. An **empty** value is ignored (Next's env
+     loader turns a blank `KEY=` line into `""`); any non-empty value fails.
+     `.env.example` carries no such variable, and a test runs it through the guard. The scan uses
      `Object.entries(process.env)` (computed `process.env[x]` is lint-banned).
 7. **Dependency:** `server-only` (tiny, recommended by Next). It marks the
    server client factory, the DAL, and the API principal resolver so a client
@@ -104,6 +109,12 @@ users.
      `alg`) makes `getClaims()` throw for every user, and auth-js caches the
      JWKS for 10 minutes. Clearing on any throw would mass-logout users during
      an upstream incident.
+   - When the token is not at fault, the proxy keeps session state: `getClaims()`
+     may already have refreshed and rotated the tokens (cookies written by
+     `setAll`) before `importKey`/`getAlgorithm` threw. The proxy returns
+     `response()` (public/bearer) or a sign-in redirect carrying that response's
+     cookies (protected). Dropping them would leave the browser holding a
+     rotated-away refresh token, which reuse detection later revokes.
    - Network failures do not throw: auth-js returns an `AuthRetryableFetchError`
      in `error`, which leaves cookies untouched.
 8. **Cookies:** supabase-ssr defaults (`SameSite=Lax`, `Path=/`, and

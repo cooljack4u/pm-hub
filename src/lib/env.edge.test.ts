@@ -16,24 +16,25 @@ describe("env edge cases", () => {
     expect(new URL(env.NEXT_PUBLIC_SUPABASE_URL).origin).toBe("http://localhost:54321");
   });
 
-  it.each([" http://localhost:54321", "http://localhost:54321 ", "http://local host:54321"])(
-    "does not silently accept whitespace-polluted URL %j (rejects, or normalises to a clean URL)",
-    async (bad) => {
-      vi.stubEnv(URL_VAR, bad);
+  // Leading/trailing whitespace is accepted and normalised away (zod's URL
+  // parsing trims it); the exposed value is always a clean URL.
+  it.each([" http://localhost:54321", "http://localhost:54321 "])(
+    "accepts whitespace-padded URL %j and exposes the trimmed value",
+    async (padded) => {
+      vi.stubEnv(URL_VAR, padded);
       vi.stubEnv(KEY_VAR, "k");
-      const out = await loadEnv().then(
-        (m) => ({ ok: true as const, url: m.env.NEXT_PUBLIC_SUPABASE_URL }),
-        (e: Error) => ({ ok: false as const, msg: e.message }),
-      );
-      if (out.ok) {
-        expect(out.url).toBe(out.url.trim());
-        expect(out.url).not.toMatch(/\s/);
-      } else {
-        expect(out.msg).toContain(URL_VAR);
-        expect(out.msg).not.toContain(bad.trim());
-      }
+      const { env } = await loadEnv();
+      expect(env.NEXT_PUBLIC_SUPABASE_URL).toBe("http://localhost:54321");
     },
   );
+
+  it("rejects a URL with interior whitespace, naming only the variable", async () => {
+    vi.stubEnv(URL_VAR, "http://local host:54321");
+    vi.stubEnv(KEY_VAR, "k");
+    const err = await loadEnv().then(() => null, (e: Error) => e);
+    expect(err?.message).toContain(URL_VAR);
+    expect(err?.message).not.toContain("local host");
+  });
 
   it.each(["http://localhost:54321?x=1", "http://localhost:54321#f"])(
     "rejects query/fragment in URL %s",
