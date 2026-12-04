@@ -1,9 +1,17 @@
 // Request-auth boundary (ADR 0017). Refreshes the Supabase session and redirects
 // anonymous browser traffic; it does not authorize, call the DB, or forward identity.
 import { NextResponse, type NextRequest } from "next/server";
-import { classifyPath, hasAuthCookie, isBearerRequest } from "@/lib/auth/routes";
+import {
+  classifyPath,
+  hasAuthCookie,
+  isBearerRequest,
+} from "@/lib/auth/routes";
 import { signInUrl } from "@/lib/auth/redirect";
-import { carrySessionCookies, createProxySession } from "@/lib/supabase/proxy";
+import {
+  carrySessionCookies,
+  clearAuthCookies,
+  createProxySession,
+} from "@/lib/supabase/proxy";
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
@@ -21,8 +29,20 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   const { supabase, response } = createProxySession(request);
   // No code between client creation and getClaims (supabase-ssr guidance).
-  const { data } = await supabase.auth.getClaims();
-  const userId = data?.claims?.sub ?? null;
+  let userId: string | null = null;
+  try {
+    const { data } = await supabase.auth.getClaims();
+    userId = data?.claims?.sub ?? null;
+  } catch {
+    // A crafted JWT (real kid, alg "none"/"RS256") makes getClaims throw a
+    // non-AuthError. Treat as anonymous, drop the cookies, and carry on.
+    if (kind === "protected") {
+      return clearAuthCookies(request, () =>
+        NextResponse.redirect(signInUrl(request)),
+      );
+    }
+    return clearAuthCookies(request, () => NextResponse.next({ request }));
+  }
 
   if (!userId && kind === "protected") {
     return carrySessionCookies(

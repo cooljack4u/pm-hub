@@ -53,6 +53,29 @@ describe("server DAL", () => {
     expect(await getCurrentUserId()).toBeNull();
   });
 
+  it("treats a throwing getClaims (crafted JWT) as anonymous", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/supabase/server", () => ({
+      createClient: async () => ({
+        auth: {
+          getClaims: async () => {
+            throw new TypeError("Invalid alg claim");
+          },
+        },
+      }),
+    }));
+    try {
+      const { getSessionClaims, getCurrentUserId } = await import(
+        "@/lib/auth/session"
+      );
+      await expect(getSessionClaims()).resolves.toBeNull();
+      await expect(getCurrentUserId()).resolves.toBeNull();
+    } finally {
+      vi.doUnmock("@/lib/supabase/server");
+      vi.resetModules();
+    }
+  });
+
   it("two users never share a client or claims", async () => {
     const { getSessionClaims } = await import("@/lib/auth/session");
     const { createClient } = await import("@/lib/supabase/server");

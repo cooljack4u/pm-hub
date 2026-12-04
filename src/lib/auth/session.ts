@@ -18,13 +18,19 @@ export type SessionClaims = {
 export const getSessionClaims = cache(
   async (): Promise<SessionClaims | null> => {
     const supabase = await createClient();
-    const { data, error } = await supabase.auth.getClaims();
-    if (error || !data?.claims?.sub) return null;
-    return {
-      sub: data.claims.sub,
-      role: data.claims.role,
-      exp: data.claims.exp,
-    };
+    try {
+      const { data, error } = await supabase.auth.getClaims();
+      if (error || !data?.claims?.sub) return null;
+      return {
+        sub: data.claims.sub,
+        role: data.claims.role,
+        exp: data.claims.exp,
+      };
+    } catch {
+      // Crafted JWTs (real kid, alg "none"/"RS256") make getClaims throw a
+      // non-AuthError. Any failure to verify means anonymous.
+      return null;
+    }
   },
 );
 

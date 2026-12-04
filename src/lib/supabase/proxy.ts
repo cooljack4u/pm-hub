@@ -62,10 +62,43 @@ export function carrySessionCookies(
   from: NextResponse,
   to: NextResponse,
 ): NextResponse {
-  from.headers.getSetCookie().forEach((c) => to.headers.append("set-cookie", c));
+  from.headers
+    .getSetCookie()
+    .forEach((c) => to.headers.append("set-cookie", c));
   CACHE_HEADERS.forEach((name) => {
     const value = from.headers.get(name);
     if (value !== null) to.headers.set(name, value);
   });
   return to;
+}
+
+const AUTH_COOKIE_RE = /^sb-[^.]+-auth-token(\.\d+)?$/;
+
+/**
+ * Expires every `sb-*-auth-token*` cookie on `res` (Max-Age=0, same path as
+ * authCookieOptions) with no-store headers, and drops them from the request so
+ * the render that follows sees an anonymous caller. Used when the session
+ * cookie cannot be verified at all (getClaims threw).
+ */
+export function clearAuthCookies(
+  request: NextRequest,
+  makeResponse: () => NextResponse,
+): NextResponse {
+  const names = request.cookies
+    .getAll()
+    .map((c) => c.name)
+    .filter((n) => AUTH_COOKIE_RE.test(n));
+  // Delete before building the response so a pass-through forwards the cleaned request.
+  names.forEach((n) => request.cookies.delete(n));
+  const res = makeResponse();
+  names.forEach((name) => {
+    res.cookies.set(name, "", { ...authCookieOptions, maxAge: 0 });
+  });
+  res.headers.set(
+    "cache-control",
+    "private, no-cache, no-store, must-revalidate, max-age=0",
+  );
+  res.headers.set("expires", "0");
+  res.headers.set("pragma", "no-cache");
+  return res;
 }
