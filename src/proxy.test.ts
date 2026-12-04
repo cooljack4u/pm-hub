@@ -1,13 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
-// Next's node runtime provides a global AsyncLocalStorage; vitest does not. Without it,
-// next/server's fake ALS rejects asynchronously when the revoked-refresh path runs.
-vi.hoisted(() => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { AsyncLocalStorage } = require("node:async_hooks");
-  (globalThis as unknown as Record<string, unknown>).AsyncLocalStorage =
-    AsyncLocalStorage;
-});
 import { NextRequest, type NextResponse } from "next/server";
 import {
   getRedirectUrl,
