@@ -74,11 +74,81 @@ export function carrySessionCookies(
 
 const AUTH_COOKIE_RE = /^sb-[^.]+-auth-token(\.\d+)?$/;
 
+const ALLOWED_ALGS = new Set(["RS256", "ES256", "HS256"]);
+
+function decodeBase64Url(input: string): string | null {
+  try {
+    const b64 = input.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(bin, (c) => c.charCodeAt(0)),
+    );
+  } catch {
+    return null;
+  }
+}
+
+function parseJson(text: string | null): unknown {
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** True if the (reassembled) session cookie's access-token header is unusable. */
+function sessionCookieFaulty(rawValue: string): boolean {
+  let value = rawValue;
+  try {
+    value = decodeURIComponent(rawValue);
+  } catch {
+    // keep raw
+  }
+  const json = value.startsWith("base64-")
+    ? decodeBase64Url(value.slice("base64-".length))
+    : value;
+  const session = parseJson(json);
+  if (!isRecord(session) || typeof session.access_token !== "string") return true;
+  const parts = session.access_token.split(".");
+  if (parts.length !== 3) return true;
+  const header = parseJson(decodeBase64Url(parts[0]));
+  // Header only: used to decide whether to drop cookies, never for identity.
+  return !isRecord(header) || typeof header.alg !== "string" || !ALLOWED_ALGS.has(header.alg);
+}
+
+/**
+ * True when the auth cookie itself is at fault: the access token cannot be
+ * decoded, or its header `alg` is not RS256/ES256/HS256. Never used for
+ * identity. A throw from getClaims with a well-formed token (e.g. a bad JWKS
+ * upstream) is NOT the token's fault, so cookies must be kept.
+ */
+export function authCookieTokenFaulty(request: NextRequest): boolean {
+  const groups = new Map<string, { idx: number; value: string }[]>();
+  for (const { name, value } of request.cookies.getAll()) {
+    const m = AUTH_COOKIE_RE.exec(name);
+    if (!m) continue;
+    const base = name.replace(/\.\d+$/, "");
+    const list = groups.get(base) ?? [];
+    list.push({ idx: m[1] ? Number(m[1].slice(1)) : -1, value });
+    groups.set(base, list);
+  }
+  for (const list of groups.values()) {
+    list.sort((a, b) => a.idx - b.idx);
+    if (sessionCookieFaulty(list.map((c) => c.value).join(""))) return true;
+  }
+  return false;
+}
+
 /**
  * Expires every `sb-*-auth-token*` cookie on `res` (Max-Age=0, same path as
  * authCookieOptions) with no-store headers, and drops them from the request so
  * the render that follows sees an anonymous caller. Used when the session
- * cookie cannot be verified at all (getClaims threw).
+ * cookie itself is at fault (see authCookieTokenFaulty).
  */
 export function clearAuthCookies(
   request: NextRequest,

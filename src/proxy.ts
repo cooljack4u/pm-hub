@@ -8,6 +8,7 @@ import {
 } from "@/lib/auth/routes";
 import { signInUrl } from "@/lib/auth/redirect";
 import {
+  authCookieTokenFaulty,
   carrySessionCookies,
   clearAuthCookies,
   createProxySession,
@@ -34,14 +35,17 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     const { data } = await supabase.auth.getClaims();
     userId = data?.claims?.sub ?? null;
   } catch {
-    // A crafted JWT (real kid, alg "none"/"RS256") makes getClaims throw a
-    // non-AuthError. Treat as anonymous, drop the cookies, and carry on.
-    if (kind === "protected") {
-      return clearAuthCookies(request, () =>
-        NextResponse.redirect(signInUrl(request)),
-      );
-    }
-    return clearAuthCookies(request, () => NextResponse.next({ request }));
+    // getClaims threw (crafted JWT, or a bad upstream JWKS that throws for every
+    // user). Treat the caller as anonymous. Clear cookies only when the token's
+    // own header is at fault; otherwise keep them so an upstream incident does
+    // not mass-logout users.
+    const makeResponse = () =>
+      kind === "protected"
+        ? NextResponse.redirect(signInUrl(request))
+        : NextResponse.next({ request });
+    return authCookieTokenFaulty(request)
+      ? clearAuthCookies(request, makeResponse)
+      : makeResponse();
   }
 
   if (!userId && kind === "protected") {
