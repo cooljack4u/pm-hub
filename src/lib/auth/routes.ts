@@ -7,7 +7,8 @@ export const PUBLIC_PATHS = ["/", "/sign-in", "/sign-up"] as const;
 export const PUBLIC_PREFIXES = ["/.well-known/"] as const;
 export const BEARER_PREFIXES = ["/api", "/mcp"] as const;
 
-const AUTH_COOKIE_RE = /^sb-[^.]+-auth-token(\.\d+)?$/;
+/** Supabase auth cookie names: `sb-<ref>-auth-token` and its `.N` chunks. */
+export const AUTH_COOKIE_RE = /^sb-[^.]+-auth-token(\.\d+)?$/;
 const BEARER_RE = /^Bearer\s+\S+$/i;
 
 export function classifyPath(pathname: string): RouteKind {

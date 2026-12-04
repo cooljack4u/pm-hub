@@ -10,6 +10,7 @@ import {
 import { proxy, config } from "@/proxy";
 import {
   authCookieName,
+  makeAuthCookie,
   createAuthStub,
   makeCookieHeader,
   makeSession,
@@ -176,6 +177,48 @@ describe("proxy throw after refresh keeps rotated cookies", () => {
     const written = readSessionFromSetCookie(authSetCookie(res)!);
     expect(written?.refresh_token).toBe(fresh.refresh_token);
     expect(res.headers.get("cache-control") ?? "").toContain("no-store");
+  });
+});
+
+describe("proxy faulty-token cookie reassembly", () => {
+  const faulty = () => {
+    const bad = makeSession({ userId: "user-a" });
+    bad.access_token = "not-a-jwt";
+    return makeAuthCookie(bad);
+  };
+  const good = () => makeAuthCookie(makeSession({ userId: "user-a" }));
+
+  it("uses only the unchunked cookie when stale chunks linger", async () => {
+    const g = good();
+    const cookie = `${g.name}=${g.value}; ${g.name}.0=garbage; ${g.name}.1=more`;
+    throwAfterClaims.on = true; // token is fine, so cookies must be kept
+    const res = await proxy(req("/", { cookie }));
+    expect(setCookies(res).filter((c) => /Max-Age=0/i.test(c))).toHaveLength(0);
+  });
+
+  it("stops at the first gap in the chunk sequence", async () => {
+    // Chunks .0 and .2 (gap at .1): only .0 counts. Join of just .0 is a
+    // truncated cookie, so the token is faulty and cookies are cleared.
+    const f = faulty();
+    const half = Math.floor(f.value.length / 2);
+    const cookie = `${f.name}.0=${f.value.slice(0, half)}; ${f.name}.2=${f.value.slice(half)}`;
+    throwAfterClaims.on = true;
+    const res = await proxy(req("/", { cookie }));
+    const cleared = setCookies(res).filter((c) => c.startsWith(COOKIE));
+    expect(cleared.length).toBeGreaterThan(0);
+    cleared.forEach((c) => expect(c).toMatch(/Max-Age=0/i));
+  });
+
+  it("does not treat chunks after a gap as part of a valid session", async () => {
+    const g = good();
+    const half = Math.floor(g.value.length / 2);
+    // .0 + .2 would reassemble to a valid cookie if the gap were skipped.
+    const cookie = `${g.name}.0=${g.value.slice(0, half)}; ${g.name}.2=${g.value.slice(half)}`;
+    throwAfterClaims.on = true;
+    const res = await proxy(req("/", { cookie }));
+    const cleared = setCookies(res).filter((c) => c.startsWith(COOKIE));
+    expect(cleared.length).toBeGreaterThan(0);
+    cleared.forEach((c) => expect(c).toMatch(/Max-Age=0/i));
   });
 });
 
